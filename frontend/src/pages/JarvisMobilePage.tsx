@@ -54,10 +54,17 @@ export function JarvisMobilePage() {
   const [apiUrl, setApiUrl] = useState(() => useAppStore.getState().settings.apiUrl || '');
   const [apiKey, setApiKey] = useState(() => useAppStore.getState().settings.apiKey || '');
   const [connection, setConnection] = useState('not checked');
-  const [callMode, setCallMode] = useState<'announcement' | 'conversation'>('conversation');
-  const [callMessage, setCallMessage] = useState('Hello. This is JARVIS. Your reminder is ready.');
-  const [callState, setCallState] = useState<'idle' | 'ringing' | 'connected'>('idle');
+  const [callState, setCallState] = useState<'idle' | 'calling' | 'ringing' | 'connecting' | 'connected'>('idle');
+  const [callRoom, setCallRoom] = useState('');
+  const [joinRoom, setJoinRoom] = useState('');
+  const [callMuted, setCallMuted] = useState(false);
+  const [callRole, setCallRole] = useState<'host' | 'guest' | null>(null);
   const ringtoneRef = useRef<{ stop: () => void } | null>(null);
+  const signalRef = useRef<WebSocket | null>(null);
+  const peerRef = useRef<RTCPeerConnection | null>(null);
+  const localAudioRef = useRef<MediaStream | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const settings = useAppStore((s) => s.settings);
   const models = useAppStore((s) => s.models);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
@@ -273,27 +280,106 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
     ringtoneRef.current = { stop: () => { stopped = true; window.clearInterval(timer); void context.close(); } };
   };
 
-  const startJarvisCall = () => {
-    stopRingtone(); setCallState('ringing'); playRingtone();
+  const closeLiveCall = (notifyPeer = true) => {
+    if (notifyPeer && signalRef.current?.readyState === WebSocket.OPEN) signalRef.current.send(JSON.stringify({ type: 'hangup' }));
+    stopRingtone(); signalRef.current?.close(); signalRef.current = null;
+    peerRef.current?.close(); peerRef.current = null;
+    localAudioRef.current?.getTracks().forEach((track) => track.stop()); localAudioRef.current = null;
+    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
+    pendingIceRef.current = []; setCallState('idle'); setCallRoom(''); setCallRole(null); setCallMuted(false);
   };
 
-  const answerJarvisCall = () => {
-    stopRingtone(); setCallState('connected');
-    if (callMode === 'announcement') {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(callMessage.trim() || 'Hello. This is JARVIS.'));
-      }
-      window.setTimeout(() => setCallState('idle'), 5000);
-      return;
+  const callSignalUrl = () => {
+    const base = apiUrl.trim().replace(/\/$/, '') || window.location.origin;
+    const url = new URL('/v1/jarvis/call-signal', base);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return url.toString();
+  };
+
+  const connectCallSignal = (room: string, role: 'host' | 'guest') => {
+    let protocols: string[] | undefined;
+    if (apiKey.trim()) {
+      const bytes = new TextEncoder().encode(apiKey.trim()); let binary = '';
+      bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+      const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+      protocols = ['openjarvis.auth.v1', `openjarvis.key.b64url.${encoded}`];
     }
-    setCallState('idle'); setTab('chat');
-    window.setTimeout(() => requestPrompt('start a voice conversation with me as JARVIS. greet me naturally and keep listening for my next message.'), 350);
+    const socket = new WebSocket(callSignalUrl(), protocols); signalRef.current = socket;
+    socket.onopen = () => socket.send(JSON.stringify({ type: role === 'host' ? 'create' : 'join', room }));
+    socket.onmessage = (event) => {
+      let message: { type?: string; detail?: string; candidate?: RTCIceCandidateInit; sdp?: RTCSessionDescriptionInit };
+      try { message = JSON.parse(String(event.data)); } catch { return; }
+      if (message.type === 'error') { setNotice(message.detail || 'could not connect the call'); closeLiveCall(false); return; }
+      if (message.type === 'created') setNotice(`call code ${room} is ready — share it with the other device`);
+      if (message.type === 'peer_joined') setNotice('the other device joined — waiting for them to answer');
+      if (message.type === 'incoming') { setCallState('ringing'); playRingtone(); }
+      if (message.type === 'accept') void beginPeerOffer();
+      if (message.type === 'offer' && message.sdp) void answerPeerOffer(message.sdp);
+      if (message.type === 'answer' && message.sdp && peerRef.current) {
+        void peerRef.current.setRemoteDescription(new RTCSessionDescription(message.sdp)).then(async () => {
+          for (const candidate of pendingIceRef.current) await peerRef.current?.addIceCandidate(new RTCIceCandidate(candidate));
+          pendingIceRef.current = []; setCallState('connected'); setNotice('live voice connected');
+        }).catch(() => setNotice('could not establish the voice connection'));
+      }
+      if (message.type === 'ice' && message.candidate) {
+        if (peerRef.current?.remoteDescription) void peerRef.current.addIceCandidate(new RTCIceCandidate(message.candidate)).catch(() => undefined);
+        else pendingIceRef.current.push(message.candidate);
+      }
+      if (message.type === 'reject') { setNotice('the other device declined the call'); closeLiveCall(false); }
+      if (message.type === 'hangup' || message.type === 'peer_left') { setNotice('the other device ended the call'); closeLiveCall(false); }
+    };
+    socket.onerror = () => setNotice('call signaling failed — check your HTTPS server and API key');
   };
 
-  const declineJarvisCall = () => { stopRingtone(); setCallState('idle'); };
+  const ensurePeer = async () => {
+    if (peerRef.current) return peerRef.current;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('microphone access needs a secure HTTPS connection');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    localAudioRef.current = stream;
+    const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    peer.onicecandidate = (event) => {
+      if (event.candidate && signalRef.current?.readyState === WebSocket.OPEN) signalRef.current.send(JSON.stringify({ type: 'ice', candidate: event.candidate.toJSON() }));
+    };
+    peer.ontrack = (event) => {
+      if (remoteAudioRef.current) { remoteAudioRef.current.srcObject = event.streams[0]; void remoteAudioRef.current.play().catch(() => undefined); }
+    };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'connected') { setCallState('connected'); setNotice('live voice connected'); }
+      if (['failed', 'disconnected'].includes(peer.connectionState)) setNotice('voice connection interrupted — try calling again');
+    };
+    peerRef.current = peer; return peer;
+  };
 
-  useEffect(() => () => stopRingtone(), []);
+  const beginPeerOffer = async () => {
+    try { setCallState('connecting'); const peer = await ensurePeer(); const offer = await peer.createOffer(); await peer.setLocalDescription(offer); signalRef.current?.send(JSON.stringify({ type: 'offer', sdp: peer.localDescription })); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'could not start microphone'); closeLiveCall(); }
+  };
+
+  const answerPeerOffer = async (offer: RTCSessionDescriptionInit) => {
+    try {
+      setCallState('connecting'); const peer = await ensurePeer(); await peer.setRemoteDescription(new RTCSessionDescription(offer));
+      for (const candidate of pendingIceRef.current) await peer.addIceCandidate(new RTCIceCandidate(candidate));
+      pendingIceRef.current = []; const answer = await peer.createAnswer(); await peer.setLocalDescription(answer);
+      signalRef.current?.send(JSON.stringify({ type: 'answer', sdp: peer.localDescription }));
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'could not answer the call'); closeLiveCall(); }
+  };
+
+  const startJarvisCall = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const room = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((n) => alphabet[n % alphabet.length]).join('');
+    setCallRoom(room); setCallRole('host'); setCallState('calling'); setNotice('creating a private voice room…'); connectCallSignal(room, 'host');
+  };
+  const joinJarvisCall = () => {
+    const room = joinRoom.trim().toUpperCase();
+    if (!/^[A-Z0-9]{8}$/.test(room)) { setNotice('enter the 8-character call code'); return; }
+    setCallRoom(room); setCallRole('guest'); setCallState('connecting'); setNotice('joining voice room…'); connectCallSignal(room, 'guest');
+  };
+
+  const answerJarvisCall = () => { stopRingtone(); setCallState('connecting'); signalRef.current?.send(JSON.stringify({ type: 'accept' })); };
+  const declineJarvisCall = () => { signalRef.current?.send(JSON.stringify({ type: 'reject' })); closeLiveCall(false); };
+  const toggleCallMute = () => { const next = !callMuted; localAudioRef.current?.getAudioTracks().forEach((track) => { track.enabled = !next; }); setCallMuted(next); };
+  useEffect(() => () => { stopRingtone(); signalRef.current?.close(); peerRef.current?.close(); localAudioRef.current?.getTracks().forEach((track) => track.stop()); }, []);
 
   const enableVoice = () => updateSettings({ voiceOutputEnabled: !voiceEnabled, voiceAutoplay: !voiceEnabled });
 
@@ -351,23 +437,25 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         <div className="jm-call-note"><Sparkles size={18}/><span><b>AI roles</b><small>ChatGPT is the preferred main reasoning model (GPT-5 mini when your server has it). Gemini handles camera and screenshot understanding, then JARVIS uses that visual context to answer. Configure OPENAI_API_KEY and GEMINI_API_KEY on your trusted OpenJarvis server — never paste provider keys into this app or chat.</small></span></div>
         <div className="jm-form-card jm-setting-row"><div><b>spoken AI replies</b><small>read JARVIS responses aloud when supported by your server</small></div><button className={voiceEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={enableVoice}>{voiceEnabled ? 'ON' : 'OFF'}</button></div>
         <div className="jm-divider"/>
-        <div className="jm-section-title"><span>02 / JARVIS VOICE LINK</span><h2>call JARVIS</h2><p>start a ringtone-style in-app call. no phone carrier, Twilio account, or paid calling number is used.</p></div>
+        <div className="jm-section-title"><span>02 / LIVE VOICE LINK</span><h2>live device calling</h2><p>real-time two-way voice between two JARVIS devices. create a code on one device, then join from the other.</p></div>
         <div className="jm-form-card jm-call-form">
-          <label>call experience</label>
-          <div className="jm-inline-actions">
-            <button className={callMode === 'announcement' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('announcement')}><PhoneCall size={16}/> announcement</button>
-            <button className={callMode === 'conversation' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('conversation')}><MessageCircle size={16}/> conversation</button>
-          </div>
-          {callMode === 'announcement' && <><label>what should JARVIS say?</label><textarea value={callMessage} onChange={(e) => setCallMessage(e.target.value)} rows={3} maxLength={1500}/></>}
-          <button className="jm-primary" disabled={callState !== 'idle'} onClick={startJarvisCall}><PhoneCall size={17}/> {callState === 'ringing' ? 'ringing…' : 'start JARVIS call'}</button>
-          <small className="jm-muted">conversation mode opens the JARVIS chat after you answer. microphone access and voice playback depend on browser support and permissions.</small>
+          <button className="jm-primary" disabled={callState !== 'idle'} onClick={startJarvisCall}><PhoneCall size={17}/> create live call</button>
+          {callRoom && callRole === 'host' && callState !== 'idle' && <div className="jm-call-code"><label>share this call code</label><strong>{callRoom}</strong><button className="jm-secondary" onClick={() => { void navigator.clipboard?.writeText(callRoom).then(() => setNotice('call code copied')).catch(() => setNotice('copy the code manually')); }}>copy code</button></div>}
+          <label>join a call</label>
+          <input value={joinRoom} onChange={(e) => setJoinRoom(e.target.value.toUpperCase().slice(0, 8))} placeholder="8-character call code" maxLength={8} autoCapitalize="characters" />
+          <button className="jm-secondary" disabled={callState !== 'idle'} onClick={joinJarvisCall}><PhoneCall size={16}/> join live call</button>
+          {callState === 'connected' && <div className="jm-inline-actions"><button className="jm-secondary" onClick={toggleCallMute}>{callMuted ? 'unmute microphone' : 'mute microphone'}</button><button className="jm-decline" onClick={() => closeLiveCall()}><PhoneCall size={16}/> end call</button></div>}
+          <small className="jm-muted">uses peer-to-peer WebRTC audio. no phone number, Twilio, paid calling API, or audio recording.</small>
         </div>
-        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>private by design</b><small>this first free calling mode stays inside the app. it does not dial a cellular number or ring while the browser is fully closed.</small></span></div>
+        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>zero calling-service cost</b><small>voice travels directly between devices when the network allows it. this does not call a cellular number. some restrictive networks may block a direct connection because no paid relay is used.</small></span></div>
         <div className="jm-call-note"><CircleHelp size={18}/><span><b>privacy</b><small>your server URL and API key are stored in this app's local settings. only use a trusted HTTPS server and keep your API key private.</small></span></div>
         {notice && <p className="jm-notice">{notice}</p>}
       </section>}
 
-      {callState === 'ringing' && <div className="jm-call-overlay" role="dialog" aria-modal="true" aria-label="Incoming JARVIS call"><div className="jm-incoming-card"><span className="jm-incoming-kicker">INCOMING VOICE SESSION</span><div className="jm-incoming-orb"><Sparkles size={38}/></div><h2>J.A.R.V.I.S</h2><p>your assistant is calling</p><div className="jm-ring-wave">♪  ♪  ♪</div><div className="jm-incoming-actions"><button className="jm-decline" onClick={declineJarvisCall}><PhoneCall size={20}/><span>decline</span></button><button className="jm-answer" onClick={answerJarvisCall}><PhoneCall size={20}/><span>answer</span></button></div></div></div>}
+      {callState === 'ringing' && <div className="jm-call-overlay" role="dialog" aria-modal="true" aria-label="Incoming JARVIS voice call"><div className="jm-incoming-card"><span className="jm-incoming-kicker">INCOMING LIVE VOICE CALL</span><div className="jm-incoming-orb"><Sparkles size={38}/></div><h2>J.A.R.V.I.S</h2><p>another device is calling</p><div className="jm-ring-wave">♪  ♪  ♪</div><div className="jm-incoming-actions"><button className="jm-decline" onClick={declineJarvisCall}><PhoneCall size={20}/><span>decline</span></button><button className="jm-answer" onClick={answerJarvisCall}><PhoneCall size={20}/><span>answer</span></button></div></div></div>}
+      {callState === 'calling' && <div className="jm-call-overlay"><div className="jm-incoming-card"><span className="jm-incoming-kicker">WAITING FOR DEVICE</span><div className="jm-incoming-orb"><Sparkles size={38}/></div><h2>J.A.R.V.I.S</h2><p>share code {callRoom} with the other device</p><button className="jm-secondary" onClick={() => { void navigator.clipboard?.writeText(callRoom).then(() => setNotice('call code copied')).catch(() => setNotice('copy the code manually')); }}>copy call code</button><button className="jm-decline" onClick={() => closeLiveCall()}>cancel call</button></div></div>}
+      {callState === 'connecting' && <div className="jm-call-overlay"><div className="jm-incoming-card"><span className="jm-incoming-kicker">CONNECTING AUDIO</span><div className="jm-incoming-orb"><Sparkles size={38}/></div><h2>J.A.R.V.I.S</h2><p>setting up secure peer-to-peer audio…</p><button className="jm-decline" onClick={() => closeLiveCall()}>cancel</button></div></div>}
+      <audio ref={remoteAudioRef} autoPlay playsInline />
       <nav className="jm-bottom-nav">
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}><Sparkles/><span>home</span></button>
         <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><MessageCircle/><span>chat</span></button>

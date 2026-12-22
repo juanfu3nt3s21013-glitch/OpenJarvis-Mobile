@@ -1,34 +1,34 @@
-# JARVIS: free in-app calls and Alexa
+# JARVIS Android PWA and live voice calling
 
-## In-app call experience
+## Android browser install
 
-The mobile app now has a ringtone-style call screen generated locally by the browser. Tap **start JARVIS call**, hear the ringtone, then answer or decline. Announcement mode uses the device's speech synthesis. Conversation mode opens the existing JARVIS chat. This is an in-app interaction, not a cellular call and not a remote WebRTC call between two devices. Browsers may suspend audio when the app is backgrounded or closed; iOS does not guarantee background ringing for an ordinary web app.
+The Android browser now opens the mobile-first JARVIS interface automatically. Open the deployed HTTPS site in Chrome on Android, open the browser menu, and choose **Install app** or **Add to Home screen**. The Vite PWA plugin generates the web app manifest and service worker; the repository includes 192px and 512px icons. This is a browser-installed PWA, not an APK and not a Play Store release.
 
-No Twilio account, phone number, paid carrier service, or app-store publishing is required for this in-app experience. The old Twilio endpoint is retained temporarily for backward compatibility but is no longer used by the app UI; remove its legacy routes and environment configuration before a production cleanup release.
+The app needs a reachable OpenJARVIS server. In JARVIS settings, enter the server HTTPS URL and its API key if authentication is enabled, then test the connection. Keep API keys private.
+
+## Live two-way voice calls
+
+The mobile call feature uses WebRTC audio between two JARVIS devices. The OpenJARVIS server only exchanges call setup messages (offer, answer, and ICE candidates); voice audio is sent peer-to-peer and is not recorded or routed through Twilio.
+
+1. Open JARVIS on the first Android device and go to Settings > Live Voice Link.
+2. Tap **Create live call** and share the displayed eight-character code with the other device.
+3. On the second device, open the same JARVIS server, enter the code under **Join a call**, and tap **Join live call**.
+4. Answer the incoming call and allow microphone access on both devices.
+5. Use **Mute microphone** or **End call** as needed.
+
+Both devices must be online and connected to the same reachable HTTPS OpenJARVIS server. The signaling endpoint is `/v1/jarvis/call-signal` and uses the server's existing WebSocket authentication. The signaling room is held in memory, so run one OpenJARVIS server process for this feature; rooms disappear when the server restarts.
+
+### Zero-cost boundaries
+
+- No cellular number, carrier minutes, Twilio, paid calling API, or app-store fee is involved.
+- WebRTC uses a public STUN service for direct connection discovery. The call audio does not pass through the JARVIS server when a direct path succeeds.
+- This is a live app-to-app call, **not a call to an ordinary phone number**.
+- No paid TURN relay is configured. Some mobile carriers, school networks, firewalls, or restrictive NATs may prevent a direct peer-to-peer connection. In that case the call may fail; adding a reliable TURN relay can introduce a cost.
+- The server must be reachable from both devices over HTTPS/WSS. Hosting, internet access, electricity, and data usage may still have costs depending on where the server runs. Free hosting tiers are not guaranteed unlimited or permanent.
+- The app does not guarantee incoming-call ringing while Chrome is closed or suspended in the background. Android browser and battery settings can pause a PWA.
 
 ## Alexa custom skill
 
-The `integrations/alexa` folder contains a Node 18+ Alexa-hosted/Lambda custom skill adapter and interaction model. It lets an Echo user say **“Alexa, open Open Jarvis”** and then **“ask JARVIS [question]”**. It sends the recognized question to the OpenJARVIS server and reads the response aloud.
+The `integrations/alexa` folder contains a custom Alexa skill adapter and interaction model. It is not automatically installed on an Echo. To enable it, create a Custom skill in the Amazon Developer Console, import `integrations/alexa/interaction-model/en-US.json`, deploy `integrations/alexa/lambda/index.js` with Node.js 18+ and `npm install`, set `OPENJARVIS_URL` and `OPENJARVIS_API_KEY` on the adapter, then configure the skill endpoint and enable it for your test account.
 
-### Setup
-
-1. In the Amazon Developer Console, create a **Custom** Alexa skill named OpenJARVIS, choose English (US) or the locale you use, and choose a hosted or AWS Lambda endpoint.
-2. Import `integrations/alexa/interaction-model/en-US.json` into the skill's Build > JSON Editor and build the model.
-3. Deploy `integrations/alexa/lambda/index.js` with Node.js 18 or newer and install its dependency with `npm install` in that folder. Configure the Lambda environment variables `OPENJARVIS_URL` and `OPENJARVIS_API_KEY`.
-4. Set the Alexa skill endpoint to the deployed Lambda ARN and enable the skill for your test account.
-5. Keep the OpenJARVIS URL on HTTPS. Use a dedicated, restricted API key if your server supports scoped keys. Never commit the API key or put it in the mobile frontend.
-
-The skill adapter calls `POST /v1/jarvis/alexa/respond` with `X-API-Key`. For no per-request AI API billing, configure `OLLAMA_BASE_URL` on the OpenJARVIS server to point to an Ollama instance reachable from that server, and optionally set `OLLAMA_MODEL` (default `llama3.2`). The Alexa bridge uses Ollama first when configured. If Ollama is not configured, it can fall back to `OPENAI_API_KEY`; OpenAI API usage is separate from ChatGPT and may cost money. Amazon skill/Lambda free-tier limits and regional availability can change, so no cloud-hosted setup can be promised to remain free under every usage level. A self-hosted OpenJARVIS + Ollama setup avoids per-request AI API charges but still needs a reachable HTTPS server and electricity/internet.
-
-### Supported Alexa interaction
-
-- “Alexa, open Open Jarvis”
-- “Ask JARVIS what is the weather like?”
-- “Ask JARVIS to explain photosynthesis”
-- “Alexa, stop”
-
-This is a custom skill, not a native Alexa Smart Home skill. It does not yet control Echo speakers, smart-home devices, or initiate Alexa Drop In / phone calls. It also does not make Alexa and the phone app share a live voice session.
-
-## iPhone and Android
-
-Open the deployed PWA URL in Safari on iPhone or Chrome on Android and use the browser's **Add to Home Screen** option. Microphone, speech recognition, notifications, and background audio vary by browser and operating-system version. HTTPS is required for microphone access in normal browser contexts.
+For no per-request AI API billing, configure `OLLAMA_BASE_URL` on the OpenJARVIS server to reach an Ollama instance and optionally set `OLLAMA_MODEL` (default `llama3.2`). If Ollama is not configured, the Alexa adapter can fall back to `OPENAI_API_KEY`, which may incur separate API charges. Amazon skill and Lambda free-tier limits can change. This custom skill does not make Alexa and the Android app share the same live voice call and does not provide Alexa Drop In or cellular calling.

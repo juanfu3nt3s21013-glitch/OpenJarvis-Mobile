@@ -28,15 +28,15 @@ function applyTheme() {
 
 applyTheme();
 
-// The Android build gets a dedicated mobile-first JARVIS shell. Desktop and
-// browser users keep the complete upstream OpenJarvis interface unchanged.
+// Android native builds and Android browsers use the dedicated mobile-first JARVIS shell.
+// Desktop browsers keep the complete upstream OpenJarvis interface unchanged.
 initApiBase().finally(() => {
   void initAnalytics();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          {Capacitor.isNativePlatform() ? <JarvisMobilePage /> : <App />}
+          {Capacitor.isNativePlatform() || /Android/i.test(navigator.userAgent) ? <JarvisMobilePage /> : <App />}
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

@@ -1645,6 +1645,8 @@ def include_all_routes(app) -> None:
 
     app.include_router(approval_router)
     app.include_router(jarvis_router)
+    from openjarvis.server.jarvis_call_signaling import router as jarvis_call_router
+    app.include_router(jarvis_call_router)
     app.include_router(jarvis_voice_webhooks)
     app.include_router(agents_router)
     app.include_router(memory_router)
