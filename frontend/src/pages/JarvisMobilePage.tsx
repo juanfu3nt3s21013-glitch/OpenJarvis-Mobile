@@ -4,7 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Bell, CalendarClock, Camera, Check, ChevronLeft, CircleHelp, Eye, ExternalLink, Link2, MessageCircle, MonitorUp, Newspaper, PhoneCall, Settings, ShieldCheck, Smartphone, Sparkles, Wifi, X } from 'lucide-react';
 import { ChatPage } from './ChatPage';
 import { useAppStore } from '../lib/store';
-import { apiFetch, checkHealth } from '../lib/api';
+import { apiFetch, checkHealth, fetchModels } from '../lib/api';
 import './jarvis-mobile.css';
 
 type Tab = 'home' | 'chat' | 'reminders' | 'apps' | 'settings';
@@ -77,6 +77,7 @@ export function JarvisMobilePage() {
   const settings = useAppStore((s) => s.settings);
   const models = useAppStore((s) => s.models);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
+  const setModels = useAppStore((s) => s.setModels);
   const updateSettings = useAppStore((s) => s.updateSettings);
 
   // Prefer GPT-5 mini for JARVIS reasoning when the connected server exposes it.
@@ -87,6 +88,30 @@ export function JarvisMobilePage() {
       if (models.some((model) => model.id === 'gpt-5-mini')) setSelectedModel('gpt-5-mini');
     }
   }, [models, settings.defaultModel, updateSettings, setSelectedModel]);
+
+  // The mobile shell bypasses App.tsx, so it must load chat models itself.
+  useEffect(() => {
+    if (!settings.apiUrl.trim()) {
+      setConnection('server not configured');
+      return;
+    }
+    let cancelled = false;
+    const loadServer = async () => {
+      setConnection('checking…');
+      try {
+        const healthy = await checkHealth();
+        if (!healthy) throw new Error('server not reachable');
+        const availableModels = await fetchModels();
+        if (cancelled) return;
+        setModels(availableModels);
+        setConnection(availableModels.length ? `connected · ${availableModels.length} model(s)` : 'connected · no chat models');
+      } catch {
+        if (!cancelled) setConnection('not reachable');
+      }
+    };
+    void loadServer();
+    return () => { cancelled = true; };
+  }, [settings.apiUrl, settings.apiKey, setModels]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -257,9 +282,18 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
     setBusy(true); setConnection('checking…'); setNotice('');
     updateSettings({ apiUrl: apiUrl.trim().replace(/\/$/, ''), apiKey: apiKey.trim() });
     window.setTimeout(async () => {
-      try { const ok = await checkHealth(); setConnection(ok ? 'connected' : 'not reachable'); }
-      catch { setConnection('not reachable'); }
-      setBusy(false);
+      try {
+        const ok = await checkHealth();
+        if (!ok) throw new Error('The server could not be reached. Check the URL and make sure OpenJarvis is running.');
+        const availableModels = await fetchModels();
+        setModels(availableModels);
+        setConnection(availableModels.length ? `connected · ${availableModels.length} model(s)` : 'connected · no chat models');
+        if (!availableModels.length) setNotice('The server is online, but it has no chat model available yet.');
+        else setNotice('JARVIS is connected and a chat model is ready.');
+      } catch (error) {
+        setConnection('not reachable');
+        setNotice(error instanceof Error ? error.message : 'Could not connect to the JARVIS server.');
+      } finally { setBusy(false); }
     }, 150);
   };
 
@@ -440,6 +474,7 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         <div className="jm-form-card"><label>OpenJarvis server URL</label><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://your-server.example.com" autoCapitalize="none"/><label>API key (if your server requires one)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" type="password"/><button className="jm-primary" disabled={busy || !apiUrl.trim()} onClick={testConnection}><Wifi size={17}/> test connection</button><small className={connection === 'connected' ? 'jm-success' : 'jm-muted'}>{connection === 'connected' ? '● server connected' : `● ${connection}`}</small></div>
         <div className="jm-call-note"><Sparkles size={18}/><span><b>AI roles</b><small>ChatGPT is the preferred main reasoning model (GPT-5 mini when your server has it). Gemini handles camera and screenshot understanding, then JARVIS uses that visual context to answer. Configure OPENAI_API_KEY and GEMINI_API_KEY on your trusted OpenJarvis server — never paste provider keys into this app or chat.</small></span></div>
         <div className="jm-form-card jm-setting-row"><div><b>spoken AI replies</b><small>read JARVIS responses aloud when supported by your server</small></div><button className={voiceEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={enableVoice}>{voiceEnabled ? 'ON' : 'OFF'}</button></div>
+         <div className="jm-form-card jm-setting-row"><div><b>speech recognition</b><small>allow microphone input; a working transcription service is required on your server</small></div><button className={settings.speechEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={() => updateSettings({ speechEnabled: !settings.speechEnabled })}>{settings.speechEnabled ? 'ON' : 'OFF'}</button></div>
         <div className="jm-divider"/>
         <div className="jm-section-title"><span>02 / JARVIS CALLING YOU</span><h2>your assistant is calling</h2><p>JARVIS starts the call to you. your phone rings, you answer, and you speak directly to your AI assistant in a private in-app voice session.</p></div>
         <div className="jm-form-card jm-call-form">
