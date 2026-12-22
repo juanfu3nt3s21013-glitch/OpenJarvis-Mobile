@@ -14,7 +14,7 @@ import uuid
 import hmac
 import hashlib
 from urllib.parse import parse_qs
-from xml.sax.saxutils import escape as xml_escape
+from html import escape as xml_escape  # output escaping only; no XML parsing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
