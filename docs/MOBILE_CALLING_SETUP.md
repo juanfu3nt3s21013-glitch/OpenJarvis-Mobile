@@ -18,7 +18,7 @@ The `integrations/alexa` folder contains a Node 18+ Alexa-hosted/Lambda custom s
 4. Set the Alexa skill endpoint to the deployed Lambda ARN and enable the skill for your test account.
 5. Keep the OpenJARVIS URL on HTTPS. Use a dedicated, restricted API key if your server supports scoped keys. Never commit the API key or put it in the mobile frontend.
 
-The skill adapter calls `POST /v1/jarvis/alexa/respond` with `X-API-Key`. The OpenJARVIS server must have `OPENAI_API_KEY` configured for generated answers. Alexa skill creation and Lambda can fit within free tiers, but free-tier limits and regional availability can change. **OpenAI API usage is separate from ChatGPT and may cost money**; this is not a guaranteed zero-cost AI backend.
+The skill adapter calls `POST /v1/jarvis/alexa/respond` with `X-API-Key`. For no per-request AI API billing, configure `OLLAMA_BASE_URL` on the OpenJARVIS server to point to an Ollama instance reachable from that server, and optionally set `OLLAMA_MODEL` (default `llama3.2`). The Alexa bridge uses Ollama first when configured. If Ollama is not configured, it can fall back to `OPENAI_API_KEY`; OpenAI API usage is separate from ChatGPT and may cost money. Amazon skill/Lambda free-tier limits and regional availability can change, so no cloud-hosted setup can be promised to remain free under every usage level. A self-hosted OpenJARVIS + Ollama setup avoids per-request AI API charges but still needs a reachable HTTPS server and electricity/internet.
 
 ### Supported Alexa interaction
 
