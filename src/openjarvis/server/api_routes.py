@@ -165,13 +165,40 @@ class JarvisAlexaRequest(BaseModel):
 
 @jarvis_router.post("/alexa/respond")
 async def jarvis_alexa_respond(payload: JarvisAlexaRequest):
-    """Generate a concise spoken response for the authenticated Alexa skill adapter."""
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=503, detail="JARVIS Alexa replies need OPENAI_API_KEY on the server.")
+    """Generate a concise spoken response using local Ollama or OpenAI."""
     prompt = (payload.text or "").strip()[:3000]
     if not prompt:
         raise HTTPException(status_code=400, detail="Alexa did not provide a request.")
+    ollama_url = os.environ.get("OLLAMA_BASE_URL", "").strip().rstrip("/")
+    if ollama_url:
+        model = os.environ.get("JARVIS_ALEXA_MODEL", os.environ.get("OLLAMA_MODEL", "llama3.2"))
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(f"{ollama_url}/api/chat", json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are JARVIS, a helpful personal assistant. Answer naturally and concisely for spoken Alexa playback. Do not claim to control a device or complete an action unless a tool actually did it."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "stream": False,
+                })
+            if response.status_code >= 400:
+                raise HTTPException(status_code=502, detail="The local Ollama model could not answer.")
+            answer = response.json().get("message", {}).get("content", "").strip()
+            if not answer:
+                raise HTTPException(status_code=502, detail="The local model returned an empty answer.")
+            return {"response": answer[:3500], "model": model, "provider": "ollama"}
+        except HTTPException:
+            raise
+        except httpx.TimeoutException:
+            raise HTTPException(status_code=504, detail="The local JARVIS model timed out.")
+        except Exception as exc:
+            logger.warning("Alexa Ollama integration failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="The local JARVIS model is unavailable.")
+
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Configure OLLAMA_BASE_URL for local no-API-billing replies, or OPENAI_API_KEY for OpenAI API replies.")
     model = os.environ.get("JARVIS_ALEXA_MODEL", os.environ.get("JARVIS_CALL_MODEL", "gpt-5-mini"))
     body = {"model": model, "input": [{"role": "system", "content": "You are JARVIS, a helpful personal assistant. Answer naturally and concisely for spoken Alexa playback. Do not claim to control a device or complete an action unless a tool actually did it."}, {"role": "user", "content": prompt}], "max_output_tokens": 350}
     try:
@@ -181,10 +208,8 @@ async def jarvis_alexa_respond(payload: JarvisAlexaRequest):
             logger.warning("Alexa response generation failed with status %s", response.status_code)
             raise HTTPException(status_code=502, detail="JARVIS could not generate an Alexa response.")
         data = response.json()
-        answer = data.get("output_text", "").strip()
-        if not answer:
-            answer = "I am here, but I could not prepare a response just now."
-        return {"response": answer[:3500], "model": model}
+        answer = data.get("output_text", "").strip() or "I am here, but I could not prepare a response just now."
+        return {"response": answer[:3500], "model": model, "provider": "openai"}
     except HTTPException:
         raise
     except httpx.TimeoutException:
