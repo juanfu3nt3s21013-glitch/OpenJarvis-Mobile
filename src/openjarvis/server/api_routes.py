@@ -192,7 +192,7 @@ def _twiml_say(message: str, *, hangup: bool = True) -> str:
 
 
 def _twiml_gather(message: str, action_url: str) -> str:
-    safe_url = xml_escape(action_url, {'"': '&quot;'})
+    safe_url = xml_escape(action_url, quote=True)
     safe_message = xml_escape(message[:2500])
     return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Gather input=\"speech\" method=\"POST\" "
             "speechTimeout=\"auto\" timeout=\"7\" actionOnEmptyResult=\"true\" action=\"" + safe_url + "\">"
