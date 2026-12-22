@@ -1,0 +1,7 @@
+{
+  "appId": "ai.openjarvis.mobile",
+  "appName": "OpenJarvis",
+  "webDir": "src/openjarvis/server/static",
+  "bundledWebRuntime": false,
+  "server": { "androidScheme": "https" }
+}
