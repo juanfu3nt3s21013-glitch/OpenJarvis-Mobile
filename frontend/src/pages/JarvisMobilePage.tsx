@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Bell, CalendarClock, Camera, Check, ChevronLeft, CircleHelp, Eye, ExternalLink, Link2, MessageCircle, MonitorUp, Newspaper, PhoneCall, Settings, ShieldCheck, Smartphone, Sparkles, Wifi, X } from 'lucide-react';
 import { ChatPage } from './ChatPage';
 import { useAppStore } from '../lib/store';
@@ -7,6 +8,9 @@ import { apiFetch, checkHealth } from '../lib/api';
 import './jarvis-mobile.css';
 
 type Tab = 'home' | 'chat' | 'reminders' | 'apps' | 'settings';
+
+interface JarvisAssistantPlugin { requestAssistantRole(): Promise<{ held: boolean }>; }
+const NativeJarvisAssistant = registerPlugin<JarvisAssistantPlugin>('JarvisAssistant');
 type Reminder = { id: number; text: string; at: string };
 const NEWS_ID = 88001;
 const REMINDERS_KEY = 'jarvis-mobile-reminders';
@@ -66,6 +70,7 @@ export function JarvisMobilePage() {
   const [apiUrl, setApiUrl] = useState(() => useAppStore.getState().settings.apiUrl || '');
   const [apiKey, setApiKey] = useState(() => useAppStore.getState().settings.apiKey || '');
   const [connection, setConnection] = useState('not checked');
+  const [assistantRoleStatus, setAssistantRoleStatus] = useState<'unknown' | 'held' | 'not-held'>('unknown');
   const [callState, setCallState] = useState<'idle' | 'calling' | 'ringing' | 'connecting' | 'connected'>('idle');
   const [callRoom, setCallRoom] = useState('');
   const [joinRoom, setJoinRoom] = useState('');
@@ -402,6 +407,21 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
     if (!opened) window.location.href = url;
   };
 
+  const requestAndroidAssistantRole = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      setNotice('install the Android app build to request the system assistant role');
+      return;
+    }
+    setBusy(true); setNotice('');
+    try {
+      const result = await NativeJarvisAssistant.requestAssistantRole();
+      setAssistantRoleStatus(result.held ? 'held' : 'not-held');
+      setNotice(result.held ? 'JARVIS is now your selected Android assistant' : 'Android did not grant the assistant role');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not request Android assistant access');
+    } finally { setBusy(false); }
+  };
+
   const askForIntegrationSetup = (name: string, api: string) => {
     setTab('chat');
     window.setTimeout(() => requestPrompt(`Help me connect ${name} to JARVIS using only its official, secure authorization flow. Current integration status: not connected. Requirements shown in the app: ${api}. Explain one step at a time, never ask me to paste passwords, OAuth tokens, or private API secrets into chat, and clearly tell me which provider developer-console setup is required before claiming it is connected.`), 350);
@@ -469,7 +489,7 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
             <div className="jm-app-actions"><button className="jm-secondary" onClick={() => openAppShortcut(app.name, app.url)}><ExternalLink size={14}/> open</button><button className="jm-primary" onClick={() => askForIntegrationSetup(app.name, app.api)}>setup API</button></div>
           </article>)}</div>
         </div>)}
-        <div className="jm-call-note"><Smartphone size={18}/><span><b>make JARVIS your phone's assistant</b><small>Android requires a native assistant/voice-interaction service and your approval in system settings. This build is not registered as the system default assistant yet, so the home-screen orb is the current launch point.</small></span></div>
+        <div className="jm-assistant-role-card"><div className="jm-app-card-top"><span className="jm-app-symbol"><Smartphone size={20}/></span><span className="jm-app-state">{assistantRoleStatus === 'held' ? 'SYSTEM ROLE ACTIVE' : 'ANDROID SYSTEM ROLE'}</span></div><b>make JARVIS your default assistant</b><p>request Android's assistant role so your phone can launch JARVIS from supported system assistant gestures.</p><button className="jm-primary" onClick={() => void requestAndroidAssistantRole()} disabled={busy}><Smartphone size={15}/> {assistantRoleStatus === 'held' ? 'check assistant access' : 'set as default assistant'}</button><small>Android will show its own approval screen. This does not enable an always-listening “Hey JARVIS” hotword; that needs a separate native voice-interaction service.</small></div>
         <div className="jm-call-note"><ShieldCheck size={18}/><span><b>what actually connects</b><small>Gmail and Calendar need Google OAuth configuration. Messages needs Android permissions and may require the default SMS role. Instagram, Facebook, TikTok and YouTube are limited by each platform's official API, account type, scopes and app review. JARVIS will not pretend an app is linked until authorization is implemented and verified.</small></span></div>
       </section>}
 

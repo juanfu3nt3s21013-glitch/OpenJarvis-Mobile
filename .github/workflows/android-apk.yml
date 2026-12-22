@@ -40,6 +40,87 @@ jobs:
       - name: Generate Android project
         working-directory: frontend
         run: npx cap add android
+      - name: Add native JARVIS Android assistant role bridge
+        working-directory: frontend
+        run: |
+          mkdir -p android/app/src/main/java/ai/openjarvis/mobile
+          cat > android/app/src/main/java/ai/openjarvis/mobile/JarvisAssistantPlugin.java <<'JAVA'
+          package ai.openjarvis.mobile;
+
+          import android.app.role.RoleManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+          import com.getcapacitor.ActivityResult;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.ActivityCallback;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          @CapacitorPlugin(name = "JarvisAssistant")
+          public class JarvisAssistantPlugin extends Plugin {
+              @PluginMethod
+              public void requestAssistantRole(PluginCall call) {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                      call.reject("Android 10 or newer is required for the assistant role request.");
+                      return;
+                  }
+                  RoleManager roles = (RoleManager) getContext().getSystemService(Context.ROLE_SERVICE);
+                  if (roles == null || !roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                      call.reject("The Android assistant role is not available on this device.");
+                      return;
+                  }
+                  if (roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                      JSObject result = new JSObject();
+                      result.put("held", true);
+                      call.resolve(result);
+                      return;
+                  }
+                  Intent request = roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT);
+                  startActivityForResult(call, request, "handleAssistantRoleResult");
+              }
+
+              @ActivityCallback
+              private void handleAssistantRoleResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  RoleManager roles = (RoleManager) getContext().getSystemService(Context.ROLE_SERVICE);
+                  JSObject response = new JSObject();
+                  response.put("held", roles != null && roles.isRoleHeld(RoleManager.ROLE_ASSISTANT));
+                  call.resolve(response);
+              }
+          }
+          JAVA
+          cat > android/app/src/main/java/ai/openjarvis/mobile/MainActivity.java <<'JAVA'
+          package ai.openjarvis.mobile;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(JarvisAssistantPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          source = manifest.read_text()
+          pattern = r'(<activity\b(?=[^>]*android:name="\.MainActivity")[\s\S]*?</activity>)'
+          match = re.search(pattern, source)
+          if not match:
+              raise SystemExit('Could not find generated MainActivity manifest entry')
+          block = match.group(1)
+          if 'android.intent.action.ASSIST' not in block:
+              block = block.replace('</activity>', '    <intent-filter>\n        <action android:name="android.intent.action.ASSIST" />\n        <category android:name="android.intent.category.DEFAULT" />\n    </intent-filter>\n</activity>')
+              source = source[:match.start()] + block + source[match.end():]
+              manifest.write_text(source)
+          PY
       - name: Add Android microphone and camera permissions
         working-directory: frontend
         run: |

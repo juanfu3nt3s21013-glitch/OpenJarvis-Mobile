@@ -16,7 +16,7 @@ The Android JARVIS screen includes an app hub for Gmail, Google Calendar, Androi
 
 ## Android default assistant mode
 
-The current build is a Capacitor app with a web-based JARVIS home screen. It is **not yet registered as Android's default assistant**. To request the Android assistant role, the native Android project must implement an eligible assist activity or `VoiceInteractionService`, declare it in the manifest, expose a native role-request action, and handle the user's system approval. A web/PWA shortcut cannot become the system assistant by itself. A true always-listening wake phrase also requires a carefully designed native foreground/voice-interaction service, microphone permission, battery/privacy controls, and device testing.
+The Android APK build now generates a native Capacitor plugin that requests `RoleManager.ROLE_ASSISTANT`, and its main activity advertises the `ACTION_ASSIST` intent. The user must still approve the system dialog; the app does not silently replace the selected assistant. A web/PWA shortcut cannot become the system assistant by itself. This role request is not an always-listening wake phrase: “Hey JARVIS” still requires a separate native `VoiceInteractionService`, microphone permission, battery/privacy controls, and device testing.
 
 Android role reference: https://developer.android.com/reference/android/app/role/RoleManager
 
