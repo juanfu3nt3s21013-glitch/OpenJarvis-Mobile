@@ -56,7 +56,8 @@ export function JarvisMobilePage() {
   const [connection, setConnection] = useState('not checked');
   const [callMode, setCallMode] = useState<'announcement' | 'conversation'>('conversation');
   const [callMessage, setCallMessage] = useState('Hello. This is JARVIS. Your reminder is ready.');
-  const [callBusy, setCallBusy] = useState(false);
+  const [callState, setCallState] = useState<'idle' | 'ringing' | 'connected'>('idle');
+  const ringtoneRef = useRef<{ stop: () => void } | null>(null);
   const settings = useAppStore((s) => s.settings);
   const models = useAppStore((s) => s.models);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
@@ -246,20 +247,53 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
     }, 150);
   };
 
-  const startPhoneCall = async () => {
-    setCallBusy(true); setNotice('');
-    try {
-      const response = await apiFetch('/v1/jarvis/calls', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: callMode, message: callMessage.trim() || 'Hello. This is JARVIS.' }),
+  const stopRingtone = () => { ringtoneRef.current?.stop(); ringtoneRef.current = null; };
+
+  const playRingtone = () => {
+    const AudioContextClass = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) return;
+    const context = new AudioContextClass();
+    let stopped = false;
+    let timer = 0;
+    const ring = () => {
+      if (stopped) return;
+      const now = context.currentTime;
+      [0, 0.22, 0.95, 1.17].forEach((offset) => {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = 'sine'; oscillator.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + offset + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.18);
+        oscillator.connect(gain); gain.connect(context.destination);
+        oscillator.start(now + offset); oscillator.stop(now + offset + 0.2);
       });
-      const result = await response.json().catch(() => ({})) as { message?: string; detail?: string };
-      if (!response.ok) throw new Error(result.detail || `Could not start the call (${response.status}).`);
-      setNotice(result.message || 'JARVIS call started. Your phone should ring shortly.');
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not start the JARVIS call.');
-    } finally { setCallBusy(false); }
+    };
+    void context.resume(); ring(); timer = window.setInterval(ring, 2600);
+    ringtoneRef.current = { stop: () => { stopped = true; window.clearInterval(timer); void context.close(); } };
   };
+
+  const startJarvisCall = () => {
+    stopRingtone(); setCallState('ringing'); playRingtone();
+  };
+
+  const answerJarvisCall = () => {
+    stopRingtone(); setCallState('connected');
+    if (callMode === 'announcement') {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(callMessage.trim() || 'Hello. This is JARVIS.'));
+      }
+      window.setTimeout(() => setCallState('idle'), 5000);
+      return;
+    }
+    setCallState('idle'); setTab('chat');
+    window.setTimeout(() => requestPrompt('start a voice conversation with me as JARVIS. greet me naturally and keep listening for my next message.'), 350);
+  };
+
+  const declineJarvisCall = () => { stopRingtone(); setCallState('idle'); };
+
+  useEffect(() => () => stopRingtone(), []);
 
   const enableVoice = () => updateSettings({ voiceOutputEnabled: !voiceEnabled, voiceAutoplay: !voiceEnabled });
 
@@ -317,23 +351,23 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         <div className="jm-call-note"><Sparkles size={18}/><span><b>AI roles</b><small>ChatGPT is the preferred main reasoning model (GPT-5 mini when your server has it). Gemini handles camera and screenshot understanding, then JARVIS uses that visual context to answer. Configure OPENAI_API_KEY and GEMINI_API_KEY on your trusted OpenJarvis server — never paste provider keys into this app or chat.</small></span></div>
         <div className="jm-form-card jm-setting-row"><div><b>spoken AI replies</b><small>read JARVIS responses aloud when supported by your server</small></div><button className={voiceEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={enableVoice}>{voiceEnabled ? 'ON' : 'OFF'}</button></div>
         <div className="jm-divider"/>
-        <div className="jm-section-title"><span>02 / PHONE LINK</span><h2>let JARVIS call you</h2><p>Calls are placed only when you tap the button below. The server calls its pre-approved phone number — this screen never accepts a destination number.</p></div>
+        <div className="jm-section-title"><span>02 / JARVIS VOICE LINK</span><h2>call JARVIS</h2><p>start a ringtone-style in-app call. no phone carrier, Twilio account, or paid calling number is used.</p></div>
         <div className="jm-form-card jm-call-form">
-          <label>call style</label>
+          <label>call experience</label>
           <div className="jm-inline-actions">
             <button className={callMode === 'announcement' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('announcement')}><PhoneCall size={16}/> announcement</button>
             <button className={callMode === 'conversation' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('conversation')}><MessageCircle size={16}/> conversation</button>
           </div>
-          <label>{callMode === 'announcement' ? 'what should JARVIS say?' : 'opening message (optional)'}</label>
-          <textarea value={callMessage} onChange={(e) => setCallMessage(e.target.value)} rows={3} maxLength={1500}/>
-          <button className="jm-primary" disabled={callBusy || !apiUrl.trim()} onClick={() => void startPhoneCall()}><PhoneCall size={17}/> {callBusy ? 'calling…' : 'call my phone'}</button>
-          <small className="jm-muted">announcement mode speaks once and hangs up. conversation mode listens to your speech and replies with the OpenAI model. carrier charges may apply.</small>
+          {callMode === 'announcement' && <><label>what should JARVIS say?</label><textarea value={callMessage} onChange={(e) => setCallMessage(e.target.value)} rows={3} maxLength={1500}/></>}
+          <button className="jm-primary" disabled={callState !== 'idle'} onClick={startJarvisCall}><PhoneCall size={17}/> {callState === 'ringing' ? 'ringing…' : 'start JARVIS call'}</button>
+          <small className="jm-muted">conversation mode opens the JARVIS chat after you answer. microphone access and voice playback depend on browser support and permissions.</small>
         </div>
-        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>safe calling</b><small>ask a parent or guardian to configure the Twilio account and approved destination on your server. never share provider secrets. call limits are enforced by the server.</small></span></div>
+        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>private by design</b><small>this first free calling mode stays inside the app. it does not dial a cellular number or ring while the browser is fully closed.</small></span></div>
         <div className="jm-call-note"><CircleHelp size={18}/><span><b>privacy</b><small>your server URL and API key are stored in this app's local settings. only use a trusted HTTPS server and keep your API key private.</small></span></div>
         {notice && <p className="jm-notice">{notice}</p>}
       </section>}
 
+      {callState === 'ringing' && <div className="jm-call-overlay" role="dialog" aria-modal="true" aria-label="Incoming JARVIS call"><div className="jm-incoming-card"><span className="jm-incoming-kicker">INCOMING VOICE SESSION</span><div className="jm-incoming-orb"><Sparkles size={38}/></div><h2>J.A.R.V.I.S</h2><p>your assistant is calling</p><div className="jm-ring-wave">♪  ♪  ♪</div><div className="jm-incoming-actions"><button className="jm-decline" onClick={declineJarvisCall}><PhoneCall size={20}/><span>decline</span></button><button className="jm-answer" onClick={answerJarvisCall}><PhoneCall size={20}/><span>answer</span></button></div></div></div>}
       <nav className="jm-bottom-nav">
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}><Sparkles/><span>home</span></button>
         <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><MessageCircle/><span>chat</span></button>
