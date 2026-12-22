@@ -40,9 +40,11 @@ jobs:
       - name: Generate Android project
         working-directory: frontend
         run: npx cap add android
-      - name: Add Android microphone permission
+      - name: Add Android microphone and camera permissions
         working-directory: frontend
-        run: sed -i '/<application/i\    <uses-permission android:name="android.permission.RECORD_AUDIO" />' android/app/src/main/AndroidManifest.xml
+        run: |
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.RECORD_AUDIO" />' android/app/src/main/AndroidManifest.xml
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.CAMERA" />' android/app/src/main/AndroidManifest.xml
       - name: Sync web assets to Android
         working-directory: frontend
         run: npx cap sync android

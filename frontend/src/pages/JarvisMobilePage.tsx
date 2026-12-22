@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { Bell, CalendarClock, Check, ChevronLeft, CircleHelp, Mic, MessageCircle, Newspaper, PhoneCall, Settings, ShieldCheck, Sparkles, Wifi, X } from 'lucide-react';
+import { Bell, CalendarClock, Camera, Check, ChevronLeft, CircleHelp, Eye, MessageCircle, MonitorUp, Newspaper, PhoneCall, Settings, ShieldCheck, Sparkles, Wifi, X } from 'lucide-react';
 import { ChatPage } from './ChatPage';
 import { useAppStore } from '../lib/store';
-import { checkHealth } from '../lib/api';
+import { apiFetch, checkHealth } from '../lib/api';
 import './jarvis-mobile.css';
 
 type Tab = 'home' | 'chat' | 'reminders' | 'settings';
@@ -44,12 +44,40 @@ export function JarvisMobilePage() {
   const [newsTime, setNewsTime] = useState(() => localStorage.getItem(NEWS_TIME_KEY) || '08:00');
   const [newsEnabled, setNewsEnabled] = useState(() => localStorage.getItem(NEWS_KEY) === 'true');
   const [notice, setNotice] = useState('');
+  const [visionStream, setVisionStream] = useState<MediaStream | null>(null);
+  const [visionMode, setVisionMode] = useState<'camera' | 'screen' | null>(null);
+  const [visionQuestion, setVisionQuestion] = useState('');
+  const [visionBusy, setVisionBusy] = useState(false);
+  const [visionNotice, setVisionNotice] = useState('');
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [busy, setBusy] = useState(false);
   const [apiUrl, setApiUrl] = useState(() => useAppStore.getState().settings.apiUrl || '');
   const [apiKey, setApiKey] = useState(() => useAppStore.getState().settings.apiKey || '');
   const [connection, setConnection] = useState('not checked');
   const settings = useAppStore((s) => s.settings);
+  const models = useAppStore((s) => s.models);
+  const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const updateSettings = useAppStore((s) => s.updateSettings);
+
+  // Prefer GPT-5 mini for JARVIS reasoning when the connected server exposes it.
+  // The server's normal model discovery still falls back to another configured model.
+  useEffect(() => {
+    if (!settings.defaultModel) {
+      updateSettings({ defaultModel: 'gpt-5-mini' });
+      if (models.some((model) => model.id === 'gpt-5-mini')) setSelectedModel('gpt-5-mini');
+    }
+  }, [models, settings.defaultModel, updateSettings, setSelectedModel]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && visionStream) {
+      video.srcObject = visionStream;
+      void video.play().catch(() => undefined);
+    }
+    return () => { if (video) video.srcObject = null; };
+  }, [visionStream]);
+
+  useEffect(() => () => { visionStream?.getTracks().forEach((track) => track.stop()); }, [visionStream]);
   const voiceEnabled = Boolean(settings.voiceOutputEnabled && settings.voiceAutoplay);
   const upcoming = useMemo(() => [...reminders].sort((a, b) => a.at.localeCompare(b.at)), [reminders]);
 
@@ -127,6 +155,84 @@ export function JarvisMobilePage() {
     setNewsEnabled(false); localStorage.setItem(NEWS_KEY, 'false'); setNotice('daily news briefing turned off');
   };
 
+  const startVisionShare = async (mode: 'camera' | 'screen') => {
+    setVisionNotice('');
+    try {
+      if (!navigator.mediaDevices) throw new Error('Media sharing is not available in this app environment.');
+      let stream: MediaStream;
+      if (mode === 'camera') {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      } else {
+        if (!navigator.mediaDevices.getDisplayMedia) throw new Error('Live screen capture is not supported by this Android WebView. Use Upload screenshot below instead.');
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      }
+      setVisionStream(stream);
+      setVisionMode(mode);
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => { setVisionStream(null); setVisionMode(null); });
+      setVisionNotice(mode === 'camera' ? 'camera preview is on — nothing is sent until you tap analyze' : 'screen preview is on — nothing is sent until you tap analyze');
+    } catch (error) {
+      setVisionNotice(error instanceof Error ? error.message : 'Could not start media sharing.');
+    }
+  };
+
+  const stopVisionShare = () => {
+    visionStream?.getTracks().forEach((track) => track.stop());
+    setVisionStream(null);
+    setVisionMode(null);
+    setVisionNotice('sharing stopped');
+  };
+
+  const sendVisionImage = async (dataUrl: string) => {
+    const imageBase64 = dataUrl.split(',')[1];
+    if (!imageBase64) throw new Error('Could not read the image.');
+    const response = await apiFetch('/v1/jarvis/vision/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_base64: imageBase64, mime_type: dataUrl.slice(5, dataUrl.indexOf(';')) || 'image/jpeg', question: visionQuestion.trim() || 'Describe the important details visible in this image.' }),
+    });
+    const result = await response.json().catch(() => ({})) as { analysis?: string; detail?: string };
+    if (!response.ok) throw new Error(result.detail || `Gemini vision request failed (${response.status}).`);
+    if (!result.analysis) throw new Error('Gemini did not return a visual analysis.');
+    setTab('chat');
+    window.setTimeout(() => requestPrompt(`Gemini visual analysis of the image I shared:
+${result.analysis}
+
+You are my main JARVIS assistant. Use this visual analysis as context and answer my question: ${visionQuestion.trim() || 'Explain what I am showing and what I should know.'}`), 350);
+    setVisionNotice('Gemini analyzed the view — ChatGPT/JARVIS is ready to answer.');
+  };
+
+  const analyzeCurrentView = async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) { setVisionNotice('wait for the camera or screen preview to appear first'); return; }
+    setVisionBusy(true); setVisionNotice('sending one still frame to Gemini…');
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(video.videoWidth || 1280, 1280);
+      canvas.height = Math.round(canvas.width * (video.videoHeight || 720) / (video.videoWidth || 1280));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Could not prepare the image.');
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      await sendVisionImage(canvas.toDataURL('image/jpeg', 0.78));
+    } catch (error) { setVisionNotice(error instanceof Error ? error.message : 'Gemini vision failed.'); }
+    finally { setVisionBusy(false); }
+  };
+
+  const analyzeUploadedImage = async (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setVisionNotice('choose an image or screenshot file'); return; }
+    setVisionBusy(true); setVisionNotice('sending screenshot to Gemini…');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read screenshot.'));
+        reader.onerror = () => reject(new Error('Could not read screenshot.'));
+        reader.readAsDataURL(file);
+      });
+      await sendVisionImage(dataUrl);
+    } catch (error) { setVisionNotice(error instanceof Error ? error.message : 'Gemini vision failed.'); }
+    finally { setVisionBusy(false); }
+  };
+
   const testConnection = async () => {
     setBusy(true); setConnection('checking…'); setNotice('');
     updateSettings({ apiUrl: apiUrl.trim().replace(/\/$/, ''), apiKey: apiKey.trim() });
@@ -158,6 +264,19 @@ export function JarvisMobilePage() {
           <button className="jm-action-card" onClick={() => setTab('chat')}><span className="jm-action-icon"><MessageCircle/></span><b>chat with JARVIS</b><small>ask anything</small></button>
           <button className="jm-action-card" onClick={() => setTab('settings')}><span className="jm-action-icon"><Settings/></span><b>system setup</b><small>connect your AI server</small></button>
         </div>
+        <div className="jm-vision-card">
+          <div className="jm-vision-heading"><span><Eye size={16}/> GEMINI VISION</span><small>camera + screen context</small></div>
+          {visionStream ? <video ref={videoRef} className="jm-vision-preview" autoPlay muted playsInline/> : <div className="jm-vision-placeholder"><Eye size={24}/><span>share a view with JARVIS</span><small>your image stays on this device until you tap analyze</small></div>}
+          <div className="jm-vision-actions">
+            <button className="jm-secondary" onClick={() => void startVisionShare('camera')} disabled={visionBusy}><Camera size={16}/> camera</button>
+            <button className="jm-secondary" onClick={() => void startVisionShare('screen')} disabled={visionBusy}><MonitorUp size={16}/> screen</button>
+            {visionStream && <button className="jm-secondary" onClick={stopVisionShare}>stop</button>}
+          </div>
+          <input className="jm-vision-question" value={visionQuestion} onChange={(e) => setVisionQuestion(e.target.value)} placeholder="what should JARVIS look for?"/>
+          {visionStream && <button className="jm-primary jm-vision-submit" disabled={visionBusy} onClick={() => void analyzeCurrentView()}><Eye size={16}/> {visionBusy ? 'analyzing…' : 'analyze this view'}</button>}
+          <label className="jm-upload-shot">upload screenshot / photo<input type="file" accept="image/*" onChange={(e) => void analyzeUploadedImage(e.target.files?.[0])} disabled={visionBusy}/></label>
+          {visionNotice && <small className="jm-vision-status">{visionNotice}</small>}
+        </div>
         <div className="jm-call-note"><PhoneCall size={17}/><span><b>voice call delivery</b><small>requires a configured calling provider. reminders work through Android notifications now.</small></span></div>
       </section>}
 
@@ -177,6 +296,7 @@ export function JarvisMobilePage() {
       {tab === 'settings' && <section className="jm-panel-page"><div className="jm-subhead"><button onClick={() => setTab('home')}><ChevronLeft size={18}/> home</button><span>SYSTEM CONFIGURATION</span></div>
         <div className="jm-section-title"><span>01 / AI CONNECTION</span><h2>connect your JARVIS brain</h2><p>OpenJarvis's Python server must be running on a computer or hosted server reachable from your phone. The Android app is the mobile client.</p></div>
         <div className="jm-form-card"><label>OpenJarvis server URL</label><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://your-server.example.com" autoCapitalize="none"/><label>API key (if your server requires one)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" type="password"/><button className="jm-primary" disabled={busy || !apiUrl.trim()} onClick={testConnection}><Wifi size={17}/> test connection</button><small className={connection === 'connected' ? 'jm-success' : 'jm-muted'}>{connection === 'connected' ? '● server connected' : `● ${connection}`}</small></div>
+        <div className="jm-call-note"><Sparkles size={18}/><span><b>AI roles</b><small>ChatGPT is the preferred main reasoning model (GPT-5 mini when your server has it). Gemini handles camera and screenshot understanding, then JARVIS uses that visual context to answer. Configure OPENAI_API_KEY and GEMINI_API_KEY on your trusted OpenJarvis server — never paste provider keys into this app or chat.</small></span></div>
         <div className="jm-form-card jm-setting-row"><div><b>spoken AI replies</b><small>read JARVIS responses aloud when supported by your server</small></div><button className={voiceEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={enableVoice}>{voiceEnabled ? 'ON' : 'OFF'}</button></div>
         <div className="jm-call-note"><ShieldCheck size={18}/><span><b>phone call delivery isn't connected</b><small>automated outgoing calls need a separate voice provider, a verified caller number, and provider credentials. Android blocks apps from unexpectedly launching calls in the background.</small></span></div>
         <div className="jm-call-note"><CircleHelp size={18}/><span><b>privacy</b><small>your server URL and API key are stored in this app's local settings. only use a trusted HTTPS server and keep your API key private.</small></span></div>

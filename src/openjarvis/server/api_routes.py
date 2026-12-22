@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +20,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,12 @@ class SpeechSynthesizeRequest(BaseModel):
     text: str
     voice_id: Optional[str] = None
     speed: Optional[float] = None
+
+
+class JarvisVisionAnalyzeRequest(BaseModel):
+    image_base64: str
+    mime_type: str = "image/jpeg"
+    question: str = "Describe the important details visible in this image."
 
 
 class MemoryStoreRequest(BaseModel):
@@ -70,6 +79,74 @@ class OptimizeRunRequest(BaseModel):
     max_trials: int = 20
     optimizer_model: str = "claude-sonnet-4-6"
     max_samples: int = 50
+
+
+# ---- JARVIS mobile vision ----
+
+jarvis_router = APIRouter(prefix="/v1/jarvis", tags=["jarvis"])
+
+
+@jarvis_router.post("/vision/analyze")
+async def analyze_jarvis_vision(payload: JarvisVisionAnalyzeRequest):
+    """Analyze one user-selected camera/screen frame with Gemini.
+
+    The Gemini key stays on the server; the Android client only sends a still
+    image after the user explicitly taps Analyze.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Gemini vision is not configured. Set GEMINI_API_KEY on the OpenJarvis server.",
+        )
+    if payload.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Use a JPEG, PNG, or WebP image.")
+    if len(payload.image_base64) > 7_000_000:
+        raise HTTPException(status_code=413, detail="Image is too large. Share a smaller screenshot.")
+    try:
+        image_bytes = base64.b64decode(payload.image_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid image data.")
+    if not image_bytes or len(image_bytes) > 5_000_000:
+        raise HTTPException(status_code=413, detail="Image is empty or too large.")
+
+    model = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash")
+    question = (payload.question or "Describe the important details visible in this image.").strip()[:2000]
+    request_body = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"text": "You are the visual perception system for JARVIS. Describe only what is visible, distinguish observations from guesses, read visible text when legible, and follow the user's request. User request: " + question},
+                {"inlineData": {"mimeType": payload.mime_type, "data": payload.image_base64}},
+            ],
+        }],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            response = await client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": api_key},
+                json=request_body,
+            )
+        if response.status_code == 429:
+            raise HTTPException(status_code=429, detail="Gemini's current quota or rate limit was reached. Try again later.")
+        if response.status_code >= 400:
+            logger.warning("Gemini vision request failed with status %s", response.status_code)
+            raise HTTPException(status_code=502, detail="Gemini could not analyze this image. Check the Gemini key and model on the server.")
+        data = response.json()
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        analysis = "\n".join(part.get("text", "") for part in parts if part.get("text"))
+        if not analysis:
+            raise HTTPException(status_code=502, detail="Gemini returned no visual analysis.")
+        return {"analysis": analysis, "provider": "gemini", "model": model}
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Gemini vision timed out. Try a smaller image.")
+    except Exception as exc:
+        logger.warning("Gemini vision integration failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Gemini vision is temporarily unavailable.")
 
 
 # ---- Agent routes ----
@@ -1313,6 +1390,7 @@ def include_all_routes(app) -> None:
     )
 
     app.include_router(approval_router)
+    app.include_router(jarvis_router)
     app.include_router(agents_router)
     app.include_router(memory_router)
     app.include_router(traces_router)
