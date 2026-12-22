@@ -156,7 +156,45 @@ async def analyze_jarvis_vision(payload: JarvisVisionAnalyzeRequest):
         raise HTTPException(status_code=502, detail="Gemini vision is temporarily unavailable.")
 
 
-# ---- JARVIS phone calls (Twilio) ----
+
+
+class JarvisAlexaRequest(BaseModel):
+    text: str
+    user_id: Optional[str] = None
+
+
+@jarvis_router.post("/alexa/respond")
+async def jarvis_alexa_respond(payload: JarvisAlexaRequest):
+    """Generate a concise spoken response for the authenticated Alexa skill adapter."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="JARVIS Alexa replies need OPENAI_API_KEY on the server.")
+    prompt = (payload.text or "").strip()[:3000]
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Alexa did not provide a request.")
+    model = os.environ.get("JARVIS_ALEXA_MODEL", os.environ.get("JARVIS_CALL_MODEL", "gpt-5-mini"))
+    body = {"model": model, "input": [{"role": "system", "content": "You are JARVIS, a helpful personal assistant. Answer naturally and concisely for spoken Alexa playback. Do not claim to control a device or complete an action unless a tool actually did it."}, {"role": "user", "content": prompt}], "max_output_tokens": 350}
+    try:
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            response = await client.post("https://api.openai.com/v1/responses", headers={"Authorization": f"Bearer {api_key}"}, json=body)
+        if response.status_code >= 400:
+            logger.warning("Alexa response generation failed with status %s", response.status_code)
+            raise HTTPException(status_code=502, detail="JARVIS could not generate an Alexa response.")
+        data = response.json()
+        answer = data.get("output_text", "").strip()
+        if not answer:
+            answer = "I am here, but I could not prepare a response just now."
+        return {"response": answer[:3500], "model": model}
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="JARVIS Alexa response timed out.")
+    except Exception as exc:
+        logger.warning("Alexa response integration failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="JARVIS Alexa integration is temporarily unavailable.")
+
+
+# ---- Legacy carrier-call endpoints (deprecated) ----
 
 class JarvisCallRequest(BaseModel):
     mode: str = "announcement"  # announcement | conversation
