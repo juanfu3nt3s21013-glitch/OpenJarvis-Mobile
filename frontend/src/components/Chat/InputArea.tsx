@@ -82,12 +82,18 @@ function useResearchCorpusSync(enabled: boolean): {
 
 export function InputArea() {
   const [input, setInput] = useState('');
+  const sendMessageRef = useRef<(() => Promise<void>) | null>(null);
 
   // Mobile JARVIS quick prompts (e.g. opening a scheduled news briefing).
   useEffect(() => {
     const handleJarvisPrefill = (event: Event) => {
-      const prompt = (event as CustomEvent<string>).detail;
-      if (typeof prompt === 'string' && prompt.trim()) setInput(prompt.trim());
+      const detail = (event as CustomEvent<string | { text: string; autoSend?: boolean }>).detail;
+      const prompt = typeof detail === 'string' ? detail : detail?.text;
+      if (!prompt?.trim()) return;
+      setInput(prompt.trim());
+      if (typeof detail !== 'string' && detail.autoSend) {
+        window.setTimeout(() => { void sendMessageRef.current?.(); }, 100);
+      }
     };
     window.addEventListener('jarvis:prefill', handleJarvisPrefill);
     return () => window.removeEventListener('jarvis:prefill', handleJarvisPrefill);
@@ -165,6 +171,38 @@ export function InputArea() {
       await startRecording();
     }
   }, [speechState, startRecording, stopRecording]);
+
+  useEffect(() => {
+    const startCallRecording = () => {
+      if (!speechAvailable || !speechEnabled) {
+        window.dispatchEvent(new CustomEvent('jarvis:voice-call-error', { detail: 'enable speech recognition and connect a working transcription backend in JARVIS settings first' }));
+        return;
+      }
+      if (streamState.isStreaming) {
+        window.dispatchEvent(new CustomEvent('jarvis:voice-call-error', { detail: 'JARVIS is still responding — wait for the spoken reply to finish' }));
+        return;
+      }
+      if (speechState !== 'recording') void startRecording().catch(() => undefined);
+    };
+    const stopCallRecording = async () => {
+      if (speechState !== 'recording') return;
+      try {
+        const text = await stopRecording();
+        if (text?.trim()) {
+          window.dispatchEvent(new CustomEvent('jarvis:voice-call-transcript', { detail: text.trim() }));
+          window.dispatchEvent(new CustomEvent('jarvis:prefill', { detail: { text: text.trim(), autoSend: true } }));
+        }
+      } catch {
+        // The speech hook reports recording/transcription failures through its normal error state.
+      }
+    };
+    window.addEventListener('jarvis:voice-call-start', startCallRecording);
+    window.addEventListener('jarvis:voice-call-stop', stopCallRecording);
+    return () => {
+      window.removeEventListener('jarvis:voice-call-start', startCallRecording);
+      window.removeEventListener('jarvis:voice-call-stop', stopCallRecording);
+    };
+  }, [speechState, speechAvailable, speechEnabled, streamState.isStreaming, startRecording, stopRecording]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -555,6 +593,8 @@ export function InputArea() {
     temperature,
     maxTokens,
   ]);
+
+  sendMessageRef.current = sendMessage;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {

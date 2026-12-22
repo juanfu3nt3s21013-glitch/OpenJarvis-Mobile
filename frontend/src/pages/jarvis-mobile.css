@@ -40,3 +40,12 @@
 .jm-app-actions button{flex:1;min-width:0;min-height:36px;padding:0 7px;font-size:9px;white-space:nowrap}
 .jm-app-actions svg{width:12px;height:12px}
 @media(max-width:360px){.jm-app-grid{grid-template-columns:1fr}.jm-app-card>p,.jm-app-card>small{min-height:0}.jm-app-actions button{font-size:10px}}
+
+/* JARVIS calls the device owner */
+.jm-self-call-bar{position:fixed;z-index:35;left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid rgba(74,213,246,.35);border-radius:16px;background:rgba(5,18,31,.97);box-shadow:0 12px 40px rgba(0,0,0,.42),0 0 24px rgba(46,185,230,.12);backdrop-filter:blur(18px)}
+.jm-self-call-orb{width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;border-radius:50%;color:#8cecff;background:radial-gradient(circle,#17617d,#0a2337 72%);box-shadow:0 0 18px rgba(72,217,255,.24)}
+.jm-self-call-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.jm-self-call-copy b{color:#e2f9ff;font-size:11px}
+.jm-self-call-copy small{color:#80a9bb;font-size:9px;line-height:1.35}
+.jm-self-call-bar button{min-height:38px;padding:0 10px;display:flex;align-items:center;justify-content:center;gap:5px;font-size:10px;white-space:nowrap}
+.jm-self-call-bar .jm-decline{flex:0 0 38px;width:38px;padding:0}

@@ -1,34 +1,32 @@
-# JARVIS Android PWA and live voice calling
+# JARVIS Android self-calling and live voice mode
 
-## Android browser install
+## What “JARVIS calls me” means in this build
 
-The Android browser now opens the mobile-first JARVIS interface automatically. Open the deployed HTTPS site in Chrome on Android, open the browser menu, and choose **Install app** or **Add to Home screen**. The Vite PWA plugin generates the web app manifest and service worker; the repository includes 192px and 512px icons. This is a browser-installed PWA, not an APK and not a Play Store release.
+The mobile app now uses a JARVIS-originated incoming-call experience on the same Android device. Tap **have JARVIS call me now** in Settings. The app displays an incoming-call screen, plays a ringtone while the app is active, and offers Answer and Decline. Answering opens the JARVIS chat and has the configured assistant greet the user using the existing AI chat pipeline. The user can tap **talk**, speak, and tap **done**; the speech is transcribed by the configured OpenJARVIS speech backend, automatically submitted to the selected chat model, and the assistant response is spoken using the existing TTS pipeline when that service is configured. Tap **end** to finish the session.
 
-The app needs a reachable OpenJARVIS server. In JARVIS settings, enter the server HTTPS URL and its API key if authentication is enabled, then test the connection. Keep API keys private.
+This replaces the previous peer-to-peer room-code calling UI. The mobile UI no longer asks another JARVIS device to join a room. The old authenticated WebRTC signaling module remains in the backend for compatibility but is no longer used by the mobile self-call flow.
 
-## Live two-way voice calls
+## Requirements
 
-The mobile call feature uses WebRTC audio between two JARVIS devices. The OpenJARVIS server only exchanges call setup messages (offer, answer, and ICE candidates); voice audio is sent peer-to-peer and is not recorded or routed through Twilio.
+- Install the Android APK and open JARVIS.
+- Configure a reachable OpenJARVIS HTTPS server and API key in Settings.
+- Choose an available chat model on the server.
+- Enable/ configure speech recognition (`/v1/speech/transcribe`) and text-to-speech (`/v1/speech/synthesize`) on the server for spoken two-way conversation. The app enables spoken assistant replies when the call is answered.
+- Allow Android microphone permission and notification permission when prompted.
 
-1. Open JARVIS on the first Android device and go to Settings > Live Voice Link.
-2. Tap **Create live call** and share the displayed eight-character code with the other device.
-3. On the second device, open the same JARVIS server, enter the code under **Join a call**, and tap **Join live call**.
-4. Answer the incoming call and allow microphone access on both devices.
-5. Use **Mute microphone** or **End call** as needed.
+## Zero-cost boundaries
 
-Both devices must be online and connected to the same reachable HTTPS OpenJARVIS server. The signaling endpoint is `/v1/jarvis/call-signal` and uses the server's existing WebSocket authentication. The signaling room is held in memory, so run one OpenJARVIS server process for this feature; rooms disappear when the server restarts.
+- This is an in-app voice session with an incoming-call-style screen and ringtone. It does **not** dial the user's cellular phone number or use carrier minutes.
+- It does not require Twilio or another paid phone provider. AI inference and speech services still depend on the server/model configuration; hosted providers may charge, while a local model/speech server uses the host device's electricity and internet.
+- The current ringtone is generated in the active app UI. It is not a guaranteed full-screen incoming-call notification when the app is closed, force-stopped, or suspended by Android. A reliable background call requires a native Android foreground service/full-screen notification and push delivery; remote push delivery may require a service account/provider.
+- This first self-call UI uses tap-to-talk turns: tap **talk**, speak, then tap **done**. JARVIS responds aloud through the existing TTS setting. It is not yet continuous full-duplex listening or an always-listening wake phrase.
 
-### Zero-cost boundaries
+## Android default assistant
 
-- No cellular number, carrier minutes, Twilio, paid calling API, or app-store fee is involved.
-- WebRTC uses a public STUN service for direct connection discovery. The call audio does not pass through the JARVIS server when a direct path succeeds.
-- This is a live app-to-app call, **not a call to an ordinary phone number**.
-- No paid TURN relay is configured. Some mobile carriers, school networks, firewalls, or restrictive NATs may prevent a direct peer-to-peer connection. In that case the call may fail; adding a reliable TURN relay can introduce a cost.
-- The server must be reachable from both devices over HTTPS/WSS. Hosting, internet access, electricity, and data usage may still have costs depending on where the server runs. Free hosting tiers are not guaranteed unlimited or permanent.
-- The app does not guarantee incoming-call ringing while Chrome is closed or suspended in the background. Android browser and battery settings can pause a PWA.
+The APK build also includes a native Capacitor plugin that requests `RoleManager.ROLE_ASSISTANT`, and its main activity advertises `ACTION_ASSIST`. Android still requires the user to approve the system dialog. This role request does not by itself implement a permanent “Hey JARVIS” hotword. A real always-listening wake phrase needs a separate native `VoiceInteractionService`, microphone and background execution design, battery/privacy controls, and device testing.
 
-## Alexa custom skill
+## Troubleshooting voice
 
-The `integrations/alexa` folder contains a custom Alexa skill adapter and interaction model. It is not automatically installed on an Echo. To enable it, create a Custom skill in the Amazon Developer Console, import `integrations/alexa/interaction-model/en-US.json`, deploy `integrations/alexa/lambda/index.js` with Node.js 18+ and `npm install`, set `OPENJARVIS_URL` and `OPENJARVIS_API_KEY` on the adapter, then configure the skill endpoint and enable it for your test account.
-
-For no per-request AI API billing, configure `OLLAMA_BASE_URL` on the OpenJARVIS server to reach an Ollama instance and optionally set `OLLAMA_MODEL` (default `llama3.2`). If Ollama is not configured, the Alexa adapter can fall back to `OPENAI_API_KEY`, which may incur separate API charges. Amazon skill and Lambda free-tier limits can change. This custom skill does not make Alexa and the Android app share the same live voice call and does not provide Alexa Drop In or cellular calling.
+- If JARVIS rings but cannot hear you, check Android microphone permission and the server's speech transcription health.
+- If JARVIS hears you but does not speak, check the server's TTS health and make sure voice output is enabled.
+- If the assistant does not answer, check the server connection, selected model, and API key.
