@@ -33,15 +33,16 @@ jobs:
           java-version: '21'
       - name: Install frontend and Capacitor dependencies
         working-directory: frontend
-        run: |
-          npm ci
-          npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7
+        run: npm install
       - name: Build web frontend
         working-directory: frontend
         run: npm run build
       - name: Generate Android project
         working-directory: frontend
         run: npx cap add android
+      - name: Add Android microphone permission
+        working-directory: frontend
+        run: sed -i '/<application/i\    <uses-permission android:name="android.permission.RECORD_AUDIO" />' android/app/src/main/AndroidManifest.xml
       - name: Sync web assets to Android
         working-directory: frontend
         run: npx cap sync android
