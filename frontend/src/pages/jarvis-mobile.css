@@ -16,3 +16,27 @@
 .jm-call-overlay{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:22px;background:rgba(1,7,16,.94);backdrop-filter:blur(18px)}.jm-incoming-card{width:min(100%,390px);min-height:480px;border:1px solid rgba(78,198,239,.35);border-radius:28px;background:radial-gradient(ellipse at 50% 22%,rgba(15,130,178,.28),transparent 48%),linear-gradient(160deg,#0b1c2d,#050b14);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;color:#eaf8ff;box-shadow:0 22px 90px rgba(0,0,0,.5)}.jm-incoming-kicker{font:10px ui-monospace,monospace;letter-spacing:.2em;color:#65cce9}.jm-incoming-orb{width:116px;height:116px;margin:38px 0 20px;border-radius:50%;display:grid;place-items:center;color:#8ceaff;border:1px solid #3dbbe7;background:radial-gradient(circle,#14658a,#071b30 68%);box-shadow:0 0 0 12px rgba(47,178,220,.07),0 0 42px rgba(43,193,239,.3);animation:jm-call-pulse 1.4s ease-in-out infinite}.jm-incoming-card h2{margin:0;font-size:25px;letter-spacing:.16em}.jm-incoming-card p{margin:8px 0;color:#91aebe;font-size:13px}.jm-ring-wave{margin:18px 0 36px;color:#63d8ff;letter-spacing:.6em;animation:jm-ring-glow .7s ease-in-out infinite alternate}.jm-incoming-actions{display:flex;justify-content:space-between;gap:72px;width:100%;max-width:260px}.jm-incoming-actions button{border:0;background:none;color:#eaf8ff;display:flex;flex-direction:column;align-items:center;gap:9px;font-size:11px}.jm-incoming-actions button svg{width:58px;height:58px;padding:18px;border-radius:50%}.jm-decline svg{background:#c72f43}.jm-answer svg{background:#159b69}.jm-incoming-actions button:first-child svg{transform:rotate(135deg)}@keyframes jm-call-pulse{50%{transform:scale(1.06);box-shadow:0 0 0 20px rgba(47,178,220,.04),0 0 55px rgba(43,193,239,.45)}}@keyframes jm-ring-glow{to{opacity:.45}}
 
 .jm-call-code{display:flex;flex-direction:column;align-items:center;gap:9px;margin:14px 0;padding:15px;border:1px solid rgba(74,190,225,.28);border-radius:13px;background:rgba(10,35,50,.62)}.jm-call-code strong{font:700 27px ui-monospace,monospace;letter-spacing:.2em;color:#eaf8ff}.jm-call-code button{width:100%}.jm-call-form input{width:100%;min-height:43px;margin:7px 0 10px;padding:10px 12px;border:1px solid rgba(89,170,201,.25);border-radius:10px;background:#07111d;color:#e9faff;font:13px system-ui;outline:none}.jm-call-form input:focus{border-color:#45c9ed}.jm-incoming-card .jm-decline{min-height:43px;padding:0 18px;border:0;border-radius:10px;background:#c72f43;color:#fff;font-weight:600}
+
+/* Connected-app hub */
+.jm-apps-page{padding-bottom:112px}
+.jm-integration-notice{max-width:560px;margin:0 auto 14px;padding:14px;display:flex;gap:11px;align-items:flex-start;border:1px solid rgba(73,202,172,.25);border-radius:14px;background:rgba(10,48,48,.35);color:#68dfbd}
+.jm-integration-notice b{display:block;color:#d8fff3;font-size:12px}
+.jm-integration-notice small{display:block;margin-top:4px;color:#88b9b1;font-size:10px;line-height:1.55}
+.jm-integration-summary{max-width:560px;margin:0 auto 24px;padding:13px 8px;display:flex;justify-content:space-around;gap:8px;border:1px solid rgba(80,177,212,.16);border-radius:13px;background:rgba(12,28,42,.5)}
+.jm-integration-summary span{display:flex;flex-direction:column;align-items:center;gap:3px}
+.jm-integration-summary b{font:600 16px ui-monospace,monospace;color:#b9efff}
+.jm-integration-summary small{font-size:9px;color:#789aaa}
+.jm-app-group{max-width:560px;margin:0 auto 23px}
+.jm-app-group-title{margin:0 0 10px;color:#55c9e9;font:9px ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase}
+.jm-app-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.jm-app-card{min-width:0;padding:13px;border:1px solid rgba(80,177,212,.19);border-radius:15px;background:linear-gradient(145deg,rgba(17,36,52,.94),rgba(8,18,30,.96))}
+.jm-app-card-top{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:11px}
+.jm-app-symbol{width:35px;height:35px;display:grid;place-items:center;border:1px solid rgba(87,216,250,.28);border-radius:11px;background:#0d3145;color:#8beaff;font-size:21px;font-weight:700}
+.jm-app-state{font:8px ui-monospace,monospace;color:#d6ad74;letter-spacing:.06em}
+.jm-app-card>b{display:block;color:#e6f8ff;font-size:12px}
+.jm-app-card>p{min-height:30px;margin:5px 0;color:#86a5b5;font-size:10px;line-height:1.45}
+.jm-app-card>small{display:block;min-height:31px;color:#6e91a2;font-size:9px;line-height:1.45}
+.jm-app-actions{display:flex;gap:6px;margin-top:11px}
+.jm-app-actions button{flex:1;min-width:0;min-height:36px;padding:0 7px;font-size:9px;white-space:nowrap}
+.jm-app-actions svg{width:12px;height:12px}
+@media(max-width:360px){.jm-app-grid{grid-template-columns:1fr}.jm-app-card>p,.jm-app-card>small{min-height:0}.jm-app-actions button{font-size:10px}}

@@ -1,17 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { Bell, CalendarClock, Camera, Check, ChevronLeft, CircleHelp, Eye, MessageCircle, MonitorUp, Newspaper, PhoneCall, Settings, ShieldCheck, Sparkles, Wifi, X } from 'lucide-react';
+import { Bell, CalendarClock, Camera, Check, ChevronLeft, CircleHelp, Eye, ExternalLink, Link2, MessageCircle, MonitorUp, Newspaper, PhoneCall, Settings, ShieldCheck, Smartphone, Sparkles, Wifi, X } from 'lucide-react';
 import { ChatPage } from './ChatPage';
 import { useAppStore } from '../lib/store';
 import { apiFetch, checkHealth } from '../lib/api';
 import './jarvis-mobile.css';
 
-type Tab = 'home' | 'chat' | 'reminders' | 'settings';
+type Tab = 'home' | 'chat' | 'reminders' | 'apps' | 'settings';
 type Reminder = { id: number; text: string; at: string };
 const NEWS_ID = 88001;
 const REMINDERS_KEY = 'jarvis-mobile-reminders';
 const NEWS_KEY = 'jarvis-mobile-news-enabled';
 const NEWS_TIME_KEY = 'jarvis-mobile-news-time';
+
+const APP_SHORTCUTS = [
+  { id: 'gmail', name: 'Gmail', group: 'Google workspace', symbol: '✉', description: 'Open your inbox and compose mail.', url: 'https://mail.google.com/', api: 'Gmail API · OAuth setup required' },
+  { id: 'calendar', name: 'Google Calendar', group: 'Google workspace', symbol: '▦', description: 'Open your schedule and events.', url: 'https://calendar.google.com/', api: 'Calendar API · OAuth setup required' },
+  { id: 'messages', name: 'Messages', group: 'Phone', symbol: '▤', description: 'Open the default Android SMS app.', url: 'sms:', api: 'Android SMS permissions and default-handler rules apply' },
+  { id: 'youtube', name: 'YouTube', group: 'Social & media', symbol: '▶', description: 'Watch videos and open your channel.', url: 'https://www.youtube.com/', api: 'YouTube API · approved scopes and project required' },
+  { id: 'instagram', name: 'Instagram', group: 'Social & media', symbol: '◎', description: 'Open Instagram and your profile.', url: 'https://www.instagram.com/', api: 'Meta API · professional accounts and review may be required' },
+  { id: 'tiktok', name: 'TikTok', group: 'Social & media', symbol: '♪', description: 'Open TikTok and your creator profile.', url: 'https://www.tiktok.com/', api: 'TikTok API · approved products and scopes required' },
+  { id: 'facebook', name: 'Facebook', group: 'Social & media', symbol: 'f', description: 'Open Facebook and your pages.', url: 'https://www.facebook.com/', api: 'Meta API · permissions and app review may be required' },
+  { id: 'discord', name: 'Discord', group: 'More apps', symbol: '◉', description: 'Open your servers and messages.', url: 'https://discord.com/app', api: 'Bot/API setup required for account actions' },
+  { id: 'spotify', name: 'Spotify', group: 'More apps', symbol: '♫', description: 'Open music and playlists.', url: 'https://open.spotify.com/', api: 'Spotify OAuth · user consent required' },
+] as const;
 
 function readReminders(): Reminder[] {
   try { return JSON.parse(localStorage.getItem(REMINDERS_KEY) || '[]') as Reminder[]; }
@@ -383,6 +395,18 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
 
   const enableVoice = () => updateSettings({ voiceOutputEnabled: !voiceEnabled, voiceAutoplay: !voiceEnabled });
 
+  const openAppShortcut = (name: string, url: string) => {
+    setNotice(`opening ${name}…`);
+    if (url === 'sms:') { window.location.href = url; return; }
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!opened) window.location.href = url;
+  };
+
+  const askForIntegrationSetup = (name: string, api: string) => {
+    setTab('chat');
+    window.setTimeout(() => requestPrompt(`Help me connect ${name} to JARVIS using only its official, secure authorization flow. Current integration status: not connected. Requirements shown in the app: ${api}. Explain one step at a time, never ask me to paste passwords, OAuth tokens, or private API secrets into chat, and clearly tell me which provider developer-console setup is required before claiming it is connected.`), 350);
+  };
+
   return (
     <main className="jarvis-mobile">
       <header className="jm-topbar">
@@ -400,6 +424,7 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
           <button className="jm-action-card" onClick={openNews}><span className="jm-action-icon"><Newspaper/></span><b>news briefing</b><small>hear today's headlines</small></button>
           <button className="jm-action-card" onClick={() => setTab('reminders')}><span className="jm-action-icon"><CalendarClock/></span><b>reminders</b><small>{reminders.length} scheduled</small></button>
           <button className="jm-action-card" onClick={() => setTab('chat')}><span className="jm-action-icon"><MessageCircle/></span><b>chat with JARVIS</b><small>ask anything</small></button>
+          <button className="jm-action-card" onClick={() => setTab('apps')}><span className="jm-action-icon"><Link2/></span><b>app connections</b><small>Gmail, calendar & socials</small></button>
           <button className="jm-action-card" onClick={() => setTab('settings')}><span className="jm-action-icon"><Settings/></span><b>system setup</b><small>connect your AI server</small></button>
         </div>
         <div className="jm-vision-card">
@@ -431,6 +456,23 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         {notice && <p className="jm-notice">{notice}</p>}
       </section>}
 
+      {tab === 'apps' && <section className="jm-panel-page jm-apps-page">
+        <div className="jm-subhead"><button onClick={() => setTab('home')}><ChevronLeft size={18}/> home</button><span>CONNECTED ECOSYSTEM</span></div>
+        <div className="jm-section-title"><span>01 / YOUR DIGITAL LIFE</span><h2>bring your apps together</h2><p>JARVIS can be your control center. Open an app instantly, then use the setup guide to add official account access when its API is available.</p></div>
+        <div className="jm-integration-notice"><ShieldCheck size={18}/><div><b>private by design</b><small>opening an app does not grant JARVIS access to its account. API connections must use the provider's secure sign-in and permission screen. never share your password or access tokens in chat.</small></div></div>
+        <div className="jm-integration-summary"><span><b>{APP_SHORTCUTS.length}</b><small>app shortcuts</small></span><span><b>0</b><small>API accounts linked</small></span><span><b>you</b><small>control permissions</small></span></div>
+        {(['Google workspace', 'Phone', 'Social & media', 'More apps'] as const).map((group) => <div className="jm-app-group" key={group}>
+          <div className="jm-app-group-title">{group}</div>
+          <div className="jm-app-grid">{APP_SHORTCUTS.filter((app) => app.group === group).map((app) => <article className="jm-app-card" key={app.id}>
+            <div className="jm-app-card-top"><span className="jm-app-symbol">{app.symbol}</span><span className="jm-app-state">NOT LINKED</span></div>
+            <b>{app.name}</b><p>{app.description}</p><small>{app.api}</small>
+            <div className="jm-app-actions"><button className="jm-secondary" onClick={() => openAppShortcut(app.name, app.url)}><ExternalLink size={14}/> open</button><button className="jm-primary" onClick={() => askForIntegrationSetup(app.name, app.api)}>setup API</button></div>
+          </article>)}</div>
+        </div>)}
+        <div className="jm-call-note"><Smartphone size={18}/><span><b>make JARVIS your phone's assistant</b><small>Android requires a native assistant/voice-interaction service and your approval in system settings. This build is not registered as the system default assistant yet, so the home-screen orb is the current launch point.</small></span></div>
+        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>what actually connects</b><small>Gmail and Calendar need Google OAuth configuration. Messages needs Android permissions and may require the default SMS role. Instagram, Facebook, TikTok and YouTube are limited by each platform's official API, account type, scopes and app review. JARVIS will not pretend an app is linked until authorization is implemented and verified.</small></span></div>
+      </section>}
+
       {tab === 'settings' && <section className="jm-panel-page"><div className="jm-subhead"><button onClick={() => setTab('home')}><ChevronLeft size={18}/> home</button><span>SYSTEM CONFIGURATION</span></div>
         <div className="jm-section-title"><span>01 / AI CONNECTION</span><h2>connect your JARVIS brain</h2><p>OpenJarvis's Python server must be running on a computer or hosted server reachable from your phone. The Android app is the mobile client.</p></div>
         <div className="jm-form-card"><label>OpenJarvis server URL</label><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://your-server.example.com" autoCapitalize="none"/><label>API key (if your server requires one)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" type="password"/><button className="jm-primary" disabled={busy || !apiUrl.trim()} onClick={testConnection}><Wifi size={17}/> test connection</button><small className={connection === 'connected' ? 'jm-success' : 'jm-muted'}>{connection === 'connected' ? '● server connected' : `● ${connection}`}</small></div>
@@ -460,6 +502,7 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         <button className={tab === 'home' ? 'active' : ''} onClick={() => setTab('home')}><Sparkles/><span>home</span></button>
         <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><MessageCircle/><span>chat</span></button>
         <button className={tab === 'reminders' ? 'active' : ''} onClick={() => setTab('reminders')}><Bell/><span>reminders</span></button>
+        <button className={tab === 'apps' ? 'active' : ''} onClick={() => setTab('apps')}><Link2/><span>apps</span></button>
         <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><Settings/><span>settings</span></button>
       </nav>
       {notice && tab === 'home' && <div className="jm-toast">{notice}</div>}
