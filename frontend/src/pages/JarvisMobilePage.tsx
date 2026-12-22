@@ -54,6 +54,9 @@ export function JarvisMobilePage() {
   const [apiUrl, setApiUrl] = useState(() => useAppStore.getState().settings.apiUrl || '');
   const [apiKey, setApiKey] = useState(() => useAppStore.getState().settings.apiKey || '');
   const [connection, setConnection] = useState('not checked');
+  const [callMode, setCallMode] = useState<'announcement' | 'conversation'>('conversation');
+  const [callMessage, setCallMessage] = useState('Hello. This is JARVIS. Your reminder is ready.');
+  const [callBusy, setCallBusy] = useState(false);
   const settings = useAppStore((s) => s.settings);
   const models = useAppStore((s) => s.models);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
@@ -243,6 +246,21 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
     }, 150);
   };
 
+  const startPhoneCall = async () => {
+    setCallBusy(true); setNotice('');
+    try {
+      const response = await apiFetch('/v1/jarvis/calls', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: callMode, message: callMessage.trim() || 'Hello. This is JARVIS.' }),
+      });
+      const result = await response.json().catch(() => ({})) as { message?: string; detail?: string };
+      if (!response.ok) throw new Error(result.detail || `Could not start the call (${response.status}).`);
+      setNotice(result.message || 'JARVIS call started. Your phone should ring shortly.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not start the JARVIS call.');
+    } finally { setCallBusy(false); }
+  };
+
   const enableVoice = () => updateSettings({ voiceOutputEnabled: !voiceEnabled, voiceAutoplay: !voiceEnabled });
 
   return (
@@ -277,7 +295,7 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
           <label className="jm-upload-shot">upload screenshot / photo<input type="file" accept="image/*" onChange={(e) => void analyzeUploadedImage(e.target.files?.[0])} disabled={visionBusy}/></label>
           {visionNotice && <small className="jm-vision-status">{visionNotice}</small>}
         </div>
-        <div className="jm-call-note"><PhoneCall size={17}/><span><b>voice call delivery</b><small>requires a configured calling provider. reminders work through Android notifications now.</small></span></div>
+        <div className="jm-call-note"><PhoneCall size={17}/><span><b>phone calls</b><small>open system setup to place an announcement call or have a two-way conversation with JARVIS.</small></span></div>
       </section>}
 
       {tab === 'chat' && <section className="jm-chat-view"><div className="jm-subhead"><button onClick={() => setTab('home')}><ChevronLeft size={18}/> home</button><span>JARVIS CONVERSATION</span></div><div className="jm-chat-content"><ChatPage/></div></section>}
@@ -298,7 +316,20 @@ You are my main JARVIS assistant. Use this visual analysis as context and answer
         <div className="jm-form-card"><label>OpenJarvis server URL</label><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://your-server.example.com" autoCapitalize="none"/><label>API key (if your server requires one)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="optional" type="password"/><button className="jm-primary" disabled={busy || !apiUrl.trim()} onClick={testConnection}><Wifi size={17}/> test connection</button><small className={connection === 'connected' ? 'jm-success' : 'jm-muted'}>{connection === 'connected' ? '● server connected' : `● ${connection}`}</small></div>
         <div className="jm-call-note"><Sparkles size={18}/><span><b>AI roles</b><small>ChatGPT is the preferred main reasoning model (GPT-5 mini when your server has it). Gemini handles camera and screenshot understanding, then JARVIS uses that visual context to answer. Configure OPENAI_API_KEY and GEMINI_API_KEY on your trusted OpenJarvis server — never paste provider keys into this app or chat.</small></span></div>
         <div className="jm-form-card jm-setting-row"><div><b>spoken AI replies</b><small>read JARVIS responses aloud when supported by your server</small></div><button className={voiceEnabled ? 'jm-toggle on' : 'jm-toggle'} onClick={enableVoice}>{voiceEnabled ? 'ON' : 'OFF'}</button></div>
-        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>phone call delivery isn't connected</b><small>automated outgoing calls need a separate voice provider, a verified caller number, and provider credentials. Android blocks apps from unexpectedly launching calls in the background.</small></span></div>
+        <div className="jm-divider"/>
+        <div className="jm-section-title"><span>02 / PHONE LINK</span><h2>let JARVIS call you</h2><p>Calls are placed only when you tap the button below. The server calls its pre-approved phone number — this screen never accepts a destination number.</p></div>
+        <div className="jm-form-card jm-call-form">
+          <label>call style</label>
+          <div className="jm-inline-actions">
+            <button className={callMode === 'announcement' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('announcement')}><PhoneCall size={16}/> announcement</button>
+            <button className={callMode === 'conversation' ? 'jm-primary' : 'jm-secondary'} onClick={() => setCallMode('conversation')}><MessageCircle size={16}/> conversation</button>
+          </div>
+          <label>{callMode === 'announcement' ? 'what should JARVIS say?' : 'opening message (optional)'}</label>
+          <textarea value={callMessage} onChange={(e) => setCallMessage(e.target.value)} rows={3} maxLength={1500}/>
+          <button className="jm-primary" disabled={callBusy || !apiUrl.trim()} onClick={() => void startPhoneCall()}><PhoneCall size={17}/> {callBusy ? 'calling…' : 'call my phone'}</button>
+          <small className="jm-muted">announcement mode speaks once and hangs up. conversation mode listens to your speech and replies with the OpenAI model. carrier charges may apply.</small>
+        </div>
+        <div className="jm-call-note"><ShieldCheck size={18}/><span><b>safe calling</b><small>ask a parent or guardian to configure the Twilio account and approved destination on your server. never share provider secrets. call limits are enforced by the server.</small></span></div>
         <div className="jm-call-note"><CircleHelp size={18}/><span><b>privacy</b><small>your server URL and API key are stored in this app's local settings. only use a trusted HTTPS server and keep your API key private.</small></span></div>
         {notice && <p className="jm-notice">{notice}</p>}
       </section>}

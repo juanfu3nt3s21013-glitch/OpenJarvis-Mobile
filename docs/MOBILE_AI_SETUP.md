@@ -28,3 +28,8 @@ Camera and supported screen previews remain local until the user taps **Analyze 
 ## Android build
 
 The GitHub Actions workflow `.github/workflows/android-apk.yml` builds a debug APK. Debug builds are for personal testing and are not Play Store release-signed builds.
+
+
+## Phone calling
+
+See [MOBILE_CALLING_SETUP.md](MOBILE_CALLING_SETUP.md) for the optional Twilio announcement and two-way conversation setup. Calls require a parent/guardian-managed voice provider account, a fixed approved destination, and private server-side credentials.

@@ -8,6 +8,13 @@ import inspect
 import json
 import logging
 import os
+import re
+import time
+import uuid
+import hmac
+import hashlib
+from urllib.parse import parse_qs
+from xml.sax.saxutils import escape as xml_escape
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -147,6 +154,190 @@ async def analyze_jarvis_vision(payload: JarvisVisionAnalyzeRequest):
     except Exception as exc:
         logger.warning("Gemini vision integration failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Gemini vision is temporarily unavailable.")
+
+
+# ---- JARVIS phone calls (Twilio) ----
+
+class JarvisCallRequest(BaseModel):
+    mode: str = "announcement"  # announcement | conversation
+    message: str = "Hello. This is JARVIS. Your reminder is ready."
+
+
+_JARVIS_CALL_SESSIONS: Dict[str, Dict[str, Any]] = {}
+_JARVIS_CALL_ATTEMPTS: Dict[str, List[float]] = {}
+
+
+def _jarvis_call_config() -> Dict[str, str]:
+    return {
+        "account_sid": os.environ.get("TWILIO_ACCOUNT_SID", "").strip(),
+        "auth_token": os.environ.get("TWILIO_AUTH_TOKEN", "").strip(),
+        "from_number": os.environ.get("TWILIO_FROM_NUMBER", "").strip(),
+        "allowed_to": os.environ.get("JARVIS_CALL_ALLOWED_TO", "").strip(),
+        "public_url": os.environ.get("JARVIS_PUBLIC_URL", "").strip().rstrip("/"),
+    }
+
+
+def _twilio_signature_valid(url: str, params: Dict[str, str], signature: str, auth_token: str) -> bool:
+    if not signature or not auth_token:
+        return False
+    material = url + "".join(key + str(params[key]) for key in sorted(params))
+    digest = hmac.new(auth_token.encode("utf-8"), material.encode("utf-8"), hashlib.sha1).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    return hmac.compare_digest(expected, signature)
+
+
+def _twiml_say(message: str, *, hangup: bool = True) -> str:
+    ending = "<Hangup/>" if hangup else ""
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say voice=\"Polly.Joanna\">" + xml_escape(message[:3500]) + "</Say>" + ending + "</Response>"
+
+
+def _twiml_gather(message: str, action_url: str) -> str:
+    safe_url = xml_escape(action_url, {'"': '&quot;'})
+    safe_message = xml_escape(message[:2500])
+    return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Gather input=\"speech\" method=\"POST\" "
+            "speechTimeout=\"auto\" timeout=\"7\" actionOnEmptyResult=\"true\" action=\"" + safe_url + "\">"
+            "<Say voice=\"Polly.Joanna\">" + safe_message + "</Say></Gather>"
+            "<Say voice=\"Polly.Joanna\">I did not hear a response. Goodbye for now.</Say><Hangup/></Response>")
+
+
+async def _verify_twilio_webhook(request: Request, config: Dict[str, str]) -> Dict[str, str]:
+    if not config["public_url"] or not config["auth_token"]:
+        raise HTTPException(status_code=503, detail="Twilio webhook verification is not configured on the server.")
+    raw_body = (await request.body()).decode("utf-8", errors="replace")
+    parsed = parse_qs(raw_body, keep_blank_values=True)
+    params = {key: values[-1] for key, values in parsed.items() if values}
+    full_url = config["public_url"] + request.url.path
+    if request.url.query:
+        full_url += "?" + request.url.query
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not _twilio_signature_valid(full_url, params, signature, config["auth_token"]):
+        raise HTTPException(status_code=403, detail="Invalid voice-provider signature.")
+    return params
+
+
+@jarvis_router.post("/calls")
+async def start_jarvis_call(payload: JarvisCallRequest):
+    """Place one explicitly requested call to the server-configured allow-listed phone."""
+    config = _jarvis_call_config()
+    required = ("account_sid", "auth_token", "from_number", "allowed_to", "public_url")
+    if any(not config[key] for key in required):
+        raise HTTPException(status_code=503, detail="Calling is not configured. Ask the server administrator to complete the private Twilio setup.")
+    if payload.mode not in {"announcement", "conversation"}:
+        raise HTTPException(status_code=400, detail="Choose announcement or conversation mode.")
+    if payload.mode == "conversation" and not os.environ.get("OPENAI_API_KEY"):
+        raise HTTPException(status_code=503, detail="Two-way AI conversation needs OPENAI_API_KEY on the server.")
+    allowed = [value.strip() for value in config["allowed_to"].split(",") if value.strip()]
+    if not allowed or any(not re.fullmatch(r"\+[1-9]\d{7,14}", value) for value in allowed):
+        raise HTTPException(status_code=503, detail="The server's approved call destination list is invalid. Use E.164 phone numbers.")
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", config["from_number"]):
+        raise HTTPException(status_code=503, detail="The server's Twilio caller ID is invalid.")
+    destination = allowed[0]
+    now = time.monotonic()
+    attempts = [stamp for stamp in _JARVIS_CALL_ATTEMPTS.get(destination, []) if now - stamp < 3600]
+    if len(attempts) >= 5 or (attempts and now - attempts[-1] < 120):
+        raise HTTPException(status_code=429, detail="Call limit reached. Wait before placing another JARVIS call.")
+    session_id = uuid.uuid4().hex
+    message = (payload.message or "Hello. This is JARVIS.").strip()[:2500]
+    if not message:
+        raise HTTPException(status_code=400, detail="Add a short message for JARVIS to say.")
+    _JARVIS_CALL_SESSIONS[session_id] = {
+        "mode": payload.mode, "message": message, "created": now,
+        "previous_response_id": None, "turns": 0,
+    }
+    _JARVIS_CALL_ATTEMPTS[destination] = attempts + [now]
+    voice_url = f"{config['public_url']}/twilio/jarvis/voice?session_id={session_id}"
+    endpoint = f"https://api.twilio.com/2010-04-01/Accounts/{config['account_sid']}/Calls.json"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                endpoint,
+                auth=(config["account_sid"], config["auth_token"]),
+                data={"To": destination, "From": config["from_number"], "Url": voice_url, "Method": "POST", "Timeout": "25"},
+            )
+        if response.status_code >= 400:
+            _JARVIS_CALL_SESSIONS.pop(session_id, None)
+            logger.warning("Twilio call creation failed with status %s", response.status_code)
+            raise HTTPException(status_code=502, detail="Twilio could not start the call. Check the server's voice number and account status.")
+        result = response.json()
+        return {"status": "initiated", "mode": payload.mode, "call_status": result.get("status", "queued"), "message": "JARVIS is calling the approved phone now."}
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        _JARVIS_CALL_SESSIONS.pop(session_id, None)
+        raise HTTPException(status_code=504, detail="The voice provider did not respond in time.")
+    except Exception as exc:
+        _JARVIS_CALL_SESSIONS.pop(session_id, None)
+        logger.warning("JARVIS call initiation failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not connect to the voice provider.")
+
+
+
+
+# Twilio webhooks are outside /v1 so API-key middleware does not block the
+# provider. They are protected by X-Twilio-Signature using the configured URL.
+jarvis_voice_webhooks = APIRouter(prefix="/twilio/jarvis", tags=["jarvis voice webhooks"])
+
+
+@jarvis_voice_webhooks.post("/voice")
+async def jarvis_voice_answer(request: Request):
+    config = _jarvis_call_config()
+    await _verify_twilio_webhook(request, config)
+    session_id = request.query_params.get("session_id", "")
+    session = _JARVIS_CALL_SESSIONS.get(session_id)
+    if not session or time.monotonic() - session["created"] > 7200:
+        return Response(_twiml_say("This JARVIS call session has expired. Goodbye."), media_type="application/xml")
+    if session["mode"] == "announcement":
+        return Response(_twiml_say(session["message"]), media_type="application/xml")
+    action_url = f"{config['public_url']}/twilio/jarvis/turn?session_id={session_id}"
+    return Response(_twiml_gather("Hello. This is JARVIS. I am here. What would you like to talk about?", action_url), media_type="application/xml")
+
+
+@jarvis_voice_webhooks.post("/turn")
+async def jarvis_voice_turn(request: Request):
+    config = _jarvis_call_config()
+    params = await _verify_twilio_webhook(request, config)
+    session_id = request.query_params.get("session_id", "")
+    session = _JARVIS_CALL_SESSIONS.get(session_id)
+    if not session or session.get("mode") != "conversation" or time.monotonic() - session["created"] > 7200:
+        return Response(_twiml_say("This conversation is no longer available. Goodbye."), media_type="application/xml")
+    spoken = (params.get("SpeechResult") or "").strip()[:2000]
+    if not spoken:
+        config_url = config["public_url"]
+        action_url = f"{config_url}/twilio/jarvis/turn?session_id={session_id}"
+        return Response(_twiml_gather("I did not catch that. Please say it again.", action_url), media_type="application/xml")
+    if session.get("turns", 0) >= 20:
+        return Response(_twiml_say("We have reached the call conversation limit. Goodbye."), media_type="application/xml")
+    api_key = os.environ.get("OPENAI_API_KEY", "")
+    model = os.environ.get("JARVIS_CALL_MODEL", "gpt-5-mini")
+    request_body: Dict[str, Any] = {
+        "model": model,
+        "instructions": "You are JARVIS, a concise, calm, helpful phone assistant. Reply naturally for spoken audio. Keep answers brief, do not claim to have performed actions you did not perform, and ask one question at a time. If asked to make purchases, contact people, or take consequential actions, explain that the user must confirm in the app.",
+        "input": spoken,
+        "max_output_tokens": 240,
+    }
+    if session.get("previous_response_id"):
+        request_body["previous_response_id"] = session["previous_response_id"]
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post("https://api.openai.com/v1/responses", headers={"Authorization": f"Bearer {api_key}"}, json=request_body)
+        if response.status_code >= 400:
+            logger.warning("JARVIS call AI request failed with status %s", response.status_code)
+            return Response(_twiml_say("My AI service is temporarily unavailable. Please try again later."), media_type="application/xml")
+        data = response.json()
+        answer = data.get("output_text", "")
+        if not answer:
+            answer = " ".join(part.get("text", "") for item in data.get("output", []) for part in item.get("content", []) if part.get("type") == "output_text")
+        answer = answer.strip()[:2200] or "I am sorry, I do not have an answer for that yet."
+        session["previous_response_id"] = data.get("id") or session.get("previous_response_id")
+        session["turns"] = session.get("turns", 0) + 1
+        action_url = f"{config['public_url']}/twilio/jarvis/turn?session_id={session_id}"
+        return Response(_twiml_gather(answer + " You can keep talking, or say goodbye to end the call.", action_url), media_type="application/xml")
+    except httpx.TimeoutException:
+        action_url = f"{config['public_url']}/twilio/jarvis/turn?session_id={session_id}"
+        return Response(_twiml_gather("Sorry, my AI response took too long. Please try again.", action_url), media_type="application/xml")
+    except Exception as exc:
+        logger.warning("JARVIS call conversation failed: %s", type(exc).__name__)
+        return Response(_twiml_say("The conversation service is temporarily unavailable. Goodbye."), media_type="application/xml")
 
 
 # ---- Agent routes ----
@@ -1391,6 +1582,7 @@ def include_all_routes(app) -> None:
 
     app.include_router(approval_router)
     app.include_router(jarvis_router)
+    app.include_router(jarvis_voice_webhooks)
     app.include_router(agents_router)
     app.include_router(memory_router)
     app.include_router(traces_router)
@@ -1444,6 +1636,7 @@ def include_all_routes(app) -> None:
 
 __all__ = [
     "include_all_routes",
+    "jarvis_voice_webhooks",
     "agents_router",
     "memory_router",
     "traces_router",

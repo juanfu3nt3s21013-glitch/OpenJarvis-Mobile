@@ -10,3 +10,5 @@
 .jm-vision-question:focus{border-color:#45c9ed}.jm-vision-submit{width:100%;margin-top:9px}
 .jm-upload-shot{display:flex;align-items:center;justify-content:center;margin-top:10px;padding:10px;border:1px solid rgba(100,165,190,.25);border-radius:10px;color:#a6d8e8;font-size:11px;cursor:pointer}.jm-upload-shot input{display:none}
 .jm-vision-status{display:block;margin-top:9px;color:#75d6ed;font-size:10px;line-height:1.5}
+
+.jm-call-form textarea{width:100%;min-height:82px;resize:vertical;border-radius:10px;border:1px solid rgba(89,170,201,.25);background:#07111d;color:#e9faff;padding:11px 12px;font:13px system-ui;outline:none;color-scheme:dark}.jm-call-form textarea:focus{border-color:#45c9ed}.jm-call-form .jm-inline-actions{display:flex;flex-wrap:wrap}.jm-call-form .jm-inline-actions button{flex:1;min-width:125px}
