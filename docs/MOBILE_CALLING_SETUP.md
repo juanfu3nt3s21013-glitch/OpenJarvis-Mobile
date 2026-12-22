@@ -1,46 +1,34 @@
-# JARVIS phone calling setup
+# JARVIS: free in-app calls and Alexa
 
-JARVIS supports two explicitly requested call styles:
+## In-app call experience
 
-- `announcement`: Twilio reads the message supplied by the app, then hangs up.
-- `conversation`: Twilio uses speech recognition to hear each reply, OpenAI Responses API (`gpt-5-mini` by default) to generate the next answer, and Twilio text-to-speech to speak it. This is a turn-based phone conversation, not a low-latency full-duplex realtime audio stream.
+The mobile app now has a ringtone-style call screen generated locally by the browser. Tap **start JARVIS call**, hear the ringtone, then answer or decline. Announcement mode uses the device's speech synthesis. Conversation mode opens the existing JARVIS chat. This is an in-app interaction, not a cellular call and not a remote WebRTC call between two devices. Browsers may suspend audio when the app is backgrounded or closed; iOS does not guarantee background ringing for an ordinary web app.
 
-## Safety and account ownership
+No Twilio account, phone number, paid carrier service, or app-store publishing is required for this in-app experience. The old Twilio endpoint is retained temporarily for backward compatibility but is no longer used by the app UI; remove its legacy routes and environment configuration before a production cleanup release.
 
-A parent or guardian should own and configure the Twilio account, purchase/verify the voice-enabled caller number, and approve the one destination phone. Keep the call destination fixed on the server. The mobile app intentionally cannot supply arbitrary numbers. The app only starts a call after the user taps **call my phone**. Calls are rate-limited to one per two minutes and five per hour per approved destination. Provider and carrier charges may apply.
+## Alexa custom skill
 
-## Server environment
+The `integrations/alexa` folder contains a Node 18+ Alexa-hosted/Lambda custom skill adapter and interaction model. It lets an Echo user say **“Alexa, open Open Jarvis”** and then **“ask JARVIS [question]”**. It sends the recognized question to the OpenJARVIS server and reads the response aloud.
 
-Set these as private environment variables on the OpenJarvis server (never in the Android app, repository, or chat):
+### Setup
 
-```env
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=...
-TWILIO_FROM_NUMBER=+1...
-JARVIS_CALL_ALLOWED_TO=+1...
-JARVIS_PUBLIC_URL=https://your-public-openjarvis-host.example
-OPENAI_API_KEY=...
-JARVIS_CALL_MODEL=gpt-5-mini
-```
+1. In the Amazon Developer Console, create a **Custom** Alexa skill named OpenJARVIS, choose English (US) or the locale you use, and choose a hosted or AWS Lambda endpoint.
+2. Import `integrations/alexa/interaction-model/en-US.json` into the skill's Build > JSON Editor and build the model.
+3. Deploy `integrations/alexa/lambda/index.js` with Node.js 18 or newer and install its dependency with `npm install` in that folder. Configure the Lambda environment variables `OPENJARVIS_URL` and `OPENJARVIS_API_KEY`.
+4. Set the Alexa skill endpoint to the deployed Lambda ARN and enable the skill for your test account.
+5. Keep the OpenJARVIS URL on HTTPS. Use a dedicated, restricted API key if your server supports scoped keys. Never commit the API key or put it in the mobile frontend.
 
-`TWILIO_FROM_NUMBER` must be a voice-enabled Twilio number. `JARVIS_CALL_ALLOWED_TO` is the only phone number the server will call (E.164 format). `JARVIS_PUBLIC_URL` must be the externally reachable HTTPS origin for this OpenJarvis deployment, without a trailing slash. Twilio must be able to reach the `/twilio/jarvis/voice` and `/twilio/jarvis/turn` webhook paths on that origin. The OpenJarvis API key should also be enabled for the authenticated `/v1/jarvis/calls` endpoint.
+The skill adapter calls `POST /v1/jarvis/alexa/respond` with `X-API-Key`. The OpenJARVIS server must have `OPENAI_API_KEY` configured for generated answers. Alexa skill creation and Lambda can fit within free tiers, but free-tier limits and regional availability can change. **OpenAI API usage is separate from ChatGPT and may cost money**; this is not a guaranteed zero-cost AI backend.
 
-`OPENAI_API_KEY` is required only for conversation mode. The key is used by the server, not sent to the phone. OpenAI API usage is billed separately from ChatGPT subscriptions.
+### Supported Alexa interaction
 
-## How it works
+- “Alexa, open Open Jarvis”
+- “Ask JARVIS what is the weather like?”
+- “Ask JARVIS to explain photosynthesis”
+- “Alexa, stop”
 
-1. The app sends an authenticated request to `POST /v1/jarvis/calls` with `mode` and a short message.
-2. The server calls only the approved destination using the Twilio Calls API.
-3. Twilio requests the signed voice webhook. The server validates `X-Twilio-Signature` before returning TwiML.
-4. Announcement mode speaks once and ends. Conversation mode uses Twilio `<Gather input="speech">` for each turn and the OpenAI Responses API to answer.
+This is a custom skill, not a native Alexa Smart Home skill. It does not yet control Echo speakers, smart-home devices, or initiate Alexa Drop In / phone calls. It also does not make Alexa and the phone app share a live voice session.
 
-## Limitations
+## iPhone and Android
 
-Conversation is speech-turn based and limited to 20 turns / two hours in this first implementation. Session state is held in server memory, so a server restart or multiple independent workers can interrupt an active conversation. For production multi-worker deployments, move call sessions to shared persistent storage. Scheduled future calls/reminder-triggered calls are not enabled by this endpoint; the current app button places an immediate call after a user tap.
-
-## Testing
-
-1. Deploy the updated OpenJarvis server behind HTTPS and set the private environment variables above.
-2. In JARVIS Android Settings, save the server URL and OpenJarvis API key.
-3. Ask your parent/guardian to confirm the approved destination and voice-enabled Twilio number.
-4. Test **announcement** first, then test **conversation**. Do not place calls to anyone who has not agreed to receive them.
+Open the deployed PWA URL in Safari on iPhone or Chrome on Android and use the browser's **Add to Home Screen** option. Microphone, speech recognition, notifications, and background audio vary by browser and operating-system version. HTTPS is required for microphone access in normal browser contexts.
