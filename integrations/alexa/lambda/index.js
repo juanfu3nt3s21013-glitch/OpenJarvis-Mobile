@@ -22,7 +22,7 @@ const AskJarvisIntentHandler = {
     if (!base || !key) return handlerInput.responseBuilder.speak('My OpenJARVIS connection is not configured yet.').getResponse();
     try {
       const response = await fetch(`${base}/v1/jarvis/alexa/respond`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify({ text: query, user_id: handlerInput.requestEnvelope.context?.System?.user?.userId || null }),
         signal: AbortSignal.timeout(35000),
       });
