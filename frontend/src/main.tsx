@@ -3,8 +3,10 @@ import './lib/polyfills';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
+import { Capacitor } from '@capacitor/core';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
+import { JarvisMobilePage } from './pages/JarvisMobilePage';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
@@ -26,19 +28,15 @@ function applyTheme() {
 
 applyTheme();
 
-// Fetch the API base URL from the Tauri backend before rendering.
-// This ensures JARVIS_PORT is defined in one place (the Rust backend).
-// In non-Tauri environments this is a no-op.
+// The Android build gets a dedicated mobile-first JARVIS shell. Desktop and
+// browser users keep the complete upstream OpenJarvis interface unchanged.
 initApiBase().finally(() => {
-  // Kick off analytics init in the background — it's never awaited so
-  // a slow/failed identity fetch never delays UI render.
   void initAnalytics();
-
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          <App />
+          {Capacitor.isNativePlatform() ? <JarvisMobilePage /> : <App />}
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

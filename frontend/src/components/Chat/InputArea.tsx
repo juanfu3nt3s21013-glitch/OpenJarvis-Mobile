@@ -82,6 +82,16 @@ function useResearchCorpusSync(enabled: boolean): {
 
 export function InputArea() {
   const [input, setInput] = useState('');
+
+  // Mobile JARVIS quick prompts (e.g. opening a scheduled news briefing).
+  useEffect(() => {
+    const handleJarvisPrefill = (event: Event) => {
+      const prompt = (event as CustomEvent<string>).detail;
+      if (typeof prompt === 'string' && prompt.trim()) setInput(prompt.trim());
+    };
+    window.addEventListener('jarvis:prefill', handleJarvisPrefill);
+    return () => window.removeEventListener('jarvis:prefill', handleJarvisPrefill);
+  }, []);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
